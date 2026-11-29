@@ -7591,6 +7591,8 @@ async function viewCashDetail(shiftId) {
     try {
         const data = await apiCall(`/cash/${shiftId}`);
         const sales = data.sales || [];
+        const canceladas = sales.filter(s => s.status === 'cancelled' || s.status === 'returned');
+        const activas = sales.filter(s => s.status !== 'cancelled' && s.status !== 'returned');
         const c = data;
         const html = `
             <div class="cash-detail-card">
@@ -7604,7 +7606,7 @@ async function viewCashDetail(shiftId) {
                     <div><strong>Apertura:</strong> ${formatDateTime(c.open_date)}</div>
                     <div><strong>Cierre:</strong> ${formatDateTime(c.close_date)}</div>
                     <div><strong>Duración:</strong> ${formatDuration(c.open_date, c.close_date)}</div>
-                    <div><strong>Ventas:</strong> ${sales.length} tickets</div>
+                    <div><strong>Ventas:</strong> ${sales.length} tickets (${activas.length} activas, ${canceladas.length} canceladas)</div>
                 </div>
                 <div class="cash-detail-summary">
                     <div class="detail-stat"><span>💰 Apertura</span><strong>$${parseFloat(c.opening_amount || 0).toFixed(2)}</strong></div>
@@ -7616,23 +7618,29 @@ async function viewCashDetail(shiftId) {
                     <div class="detail-stat"><span>📊 Diferencia</span><strong class="${parseFloat(c.difference) > 0 ? 'cash-diff-positive' : (parseFloat(c.difference) < 0 ? 'cash-diff-negative' : 'cash-diff-zero')}">$${parseFloat(c.difference || 0).toFixed(2)}</strong></div>
                 </div>
                 ${c.notes ? `<div class="cash-detail-notes"><strong>📝 Notas:</strong> ${escapeHtml(c.notes)}</div>` : ''}
+                ${canceladas.length ? `<div class="cash-detail-notes" style="border-left:3px solid #c00;padding-left:8px;color:#900">
+                    <strong>⚠️ ${canceladas.length} venta(s) cancelada(s):</strong>
+                    ${canceladas.map(s => `#${s.id} (${formatShortTime(s.sale_date)}, $${parseFloat(s.total || 0).toFixed(2)})`).join(', ')}
+                    <br><small>El producto devuelto y el motivo se muestran en el Reporte PDF.</small>
+                </div>` : ''}
                 <h4 style="margin-top:16px">Ventas del turno (${sales.length})</h4>
                 <div class="cash-detail-sales" style="max-height: 280px; overflow-y:auto;">
                     ${sales.length === 0 ? '<p style="text-align:center;color:#888">Sin ventas</p>' : `
                     <table class="data-table">
-                        <thead><tr><th>#</th><th>Hora</th><th>Total</th><th>Pago</th></tr></thead>
+                        <thead><tr><th>#</th><th>Hora</th><th>Total</th><th>Pago</th><th>Estado</th></tr></thead>
                         <tbody>
-                            ${sales.map(s => `<tr>
+                            ${sales.map(s => `<tr${s.status !== 'active' ? ' style="color:#a00"' : ''}>
                                 <td>${s.id}</td>
                                 <td>${formatShortTime(s.sale_date)}</td>
                                 <td>$${parseFloat(s.total).toFixed(2)}</td>
                                 <td>${s.payment_method === 'cash' ? '💵' : s.payment_method === 'card' ? '💳' : '🔀'}</td>
+                                <td>${escapeHtml(s.status || '—')}</td>
                             </tr>`).join('')}
                         </tbody>
                     </table>`}
                 </div>
                 <div class="cash-detail-actions">
-                    <button class="btn btn-primary" onclick="printShiftDetail(${c.id})">🖨️ Imprimir</button>
+                    <button class="btn btn-primary" onclick="openShiftReport(${c.id})">📄 Reporte PDF</button>
                     <button class="btn btn-secondary" onclick="closeModal()">Cerrar</button>
                 </div>
             </div>
@@ -7643,8 +7651,105 @@ async function viewCashDetail(shiftId) {
     }
 }
 
-function printShiftDetail(shiftId) {
-    window.open(`/api/cash/${shiftId}/receipt?print=1`, '_blank');
+async function openShiftReport(shiftId) {
+    const w = window.open('', '_blank');
+    if (!w) {
+        showToast('Permite ventanas emergentes para ver el reporte', 'warning');
+        return;
+    }
+    try {
+        const data = await apiCall(`/cash/${shiftId}/receipt`);
+        const c = data.cash;
+        if (!c) throw new Error('Turno no encontrado');
+
+        const byId = new Map();
+        (data.sales || []).forEach(r => {
+            if (!byId.has(r.id)) byId.set(r.id, { ...r, items: [] });
+            byId.get(r.id).items.push(r);
+        });
+        const sales = [...byId.values()].sort((a, b) => new Date(a.sale_date) - new Date(b.sale_date));
+        const activas = sales.filter(s => s.status === 'active');
+        const canceladas = sales.filter(s => s.status !== 'active');
+        const money = n => '$' + (parseFloat(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const suma = arr => arr.reduce((t, s) => t + (parseFloat(s.total) || 0), 0);
+        const esc = escapeHtml;
+        const fecha = v => v ? new Date(v).toLocaleString('es-MX') : '—';
+
+        const productos = new Map();
+        activas.forEach(s => (s.items || []).forEach(i => {
+            const k = i.product_name || 'Producto';
+            productos.set(k, (productos.get(k) || 0) + (parseFloat(i.quantity) || 0));
+        }));
+        const top = [...productos.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+
+        const filasVentas = sales.map(s => `<tr>
+            <td style="text-align:center">${s.id}</td>
+            <td style="text-align:center">${esc(String(s.sale_date || '').slice(11, 19))}</td>
+            <td>${esc(s.payment_method || '')}</td>
+            <td style="text-align:center;${s.status !== 'active' ? 'color:#a00;font-weight:bold' : ''}">${esc(s.status || '—')}</td>
+            <td style="text-align:right">${money(s.total)}</td>
+        </tr>`).join('');
+
+        const filasCancel = canceladas.map(s => {
+            const arts = (s.items || []).map(i => `${parseFloat(i.quantity) || 0} × ${esc(i.product_name || '')}`).join('; ');
+            return `<tr><td>#${s.id}</td><td>${fecha(s.sale_date)}</td><td>${esc(s.cashier_name || '—')}</td><td>${arts}</td><td style="text-align:right">${money(s.total)}</td></tr>`;
+        }).join('') || '<tr><td colspan="5" style="text-align:center">Sin cancelaciones</td></tr>';
+
+        const filasTop = top.map(([k, v]) => `<tr><td>${esc(k)}</td><td style="text-align:right">${v}</td></tr>`).join('') || '<tr><td colspan="2" style="text-align:center">Sin ventas</td></tr>';
+
+        const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
+<title>Reporte de turno #${c.id}</title>
+<style>
+@page { size: A4; margin: 16mm; }
+body { font-family: Arial, sans-serif; font-size: 10pt; color: #222; }
+h1 { font-size: 17pt; color: #0b3d6e; margin: 0 0 2mm; }
+h2 { font-size: 12pt; color: #0b3d6e; border-bottom: 1px solid #0b3d6e; padding-bottom: 2mm; margin-top: 7mm; }
+.sub { font-size: 9pt; color: #666; margin-bottom: 5mm; }
+table { width: 100%; border-collapse: collapse; margin-top: 2mm; }
+th, td { border: 1px solid #bbb; padding: 2mm; }
+th { background: #eaf2fa; text-align: left; font-size: 9pt; }
+tr.total td { background: #f3f8fc; font-weight: bold; }
+.nota { font-size: 9pt; color: #555; }
+.bar { position: sticky; top: 0; background: #fff; padding: 3mm 0; border-bottom: 1px solid #ddd; }
+@media print { .bar { display: none; } }
+</style></head><body>
+<div class="bar"><button onclick="window.print()" style="padding:8px 14px;font-size:11pt;cursor:pointer">🖨️ Imprimir / Guardar como PDF</button> <span class="nota">También puedes usar Ctrl+P</span></div>
+<h1>POS EXPENDIO BB — Reporte de turno de caja</h1>
+<div class="sub">Turno #${c.id} &nbsp;|&nbsp; generado ${fecha(new Date().toISOString())}</div>
+<h2>1. Datos del turno</h2>
+<table>
+<tr><th>Cajera</th><td>${esc(c.cashier_name || '—')}</td><th>Usuario</th><td>${esc(c.user_id || '—')}</td></tr>
+<tr><th>Apertura</th><td>${fecha(c.open_date)}</td><th>Cierre</th><td>${fecha(c.close_date)}</td></tr>
+<tr><th>Estado</th><td>${esc(c.status || '—')}</td><th>Terminal</th><td>${esc(c.terminal || '—')}</td></tr>
+<tr><th>Notas</th><td colspan="3">${esc(c.notes || '—')}</td></tr>
+</table>
+<h2>2. Resumen de caja</h2>
+<table>
+<tr><th>Concepto</th><th style="text-align:right">Monto</th></tr>
+<tr><td>Ventas activas (${activas.length})</td><td style="text-align:right">${money(suma(activas))}</td></tr>
+<tr><td>Ventas canceladas (${canceladas.length})</td><td style="text-align:right">${money(suma(canceladas))}</td></tr>
+<tr><td>Bruto registrado</td><td style="text-align:right">${money(suma(sales))}</td></tr>
+<tr><td>Efectivo</td><td style="text-align:right">${money(c.total_cash)}</td></tr>
+<tr><td>Tarjeta</td><td style="text-align:right">${money(c.total_card)}</td></tr>
+<tr><td>Gastos</td><td style="text-align:right">${money(c.total_expenses)}</td></tr>
+<tr><td>Esperado / Contado</td><td style="text-align:right">${money(c.expected_amount)} / ${money(c.counted_amount)}</td></tr>
+<tr class="total"><td>Diferencia</td><td style="text-align:right">${money(c.difference)}</td></tr>
+</table>
+<h2>3. Ventas canceladas</h2>
+<table><tr><th>Venta</th><th>Fecha</th><th>Cajera</th><th>Producto(s)</th><th style="text-align:right">Importe</th></tr>${filasCancel}</table>
+<h2>4. Productos más vendidos (unidades)</h2>
+<table><tr><th>Producto</th><th style="text-align:right">Cantidad</th></tr>${filasTop}</table>
+<h2>5. Anexo — todas las ventas del turno (${sales.length})</h2>
+<table><tr><th>Folio</th><th>Hora</th><th>Forma</th><th>Estado</th><th style="text-align:right">Total</th></tr>${filasVentas}</table>
+<p class="nota">Reporte generado desde la API de la tienda. Esperado = contado = ${money(c.counted_amount)}, diferencia ${money(c.difference)}.</p>
+</body></html>`;
+        w.document.open();
+        w.document.write(html);
+        w.document.close();
+    } catch (error) {
+        w.close();
+        showToast('Error al generar el reporte: ' + error.message, 'error');
+    }
 }
 
 async function adminForceCloseShift(shiftId, cashierName) {
@@ -7747,6 +7852,7 @@ async function loadCashHistory() {
                     <td class="${diffClass}">${diffText}</td>
                     <td>
                         <button class="action-btn" onclick="reprintCashClose(${c.id})">🖨️ Recibo</button>
+                        <button class="action-btn" onclick="openShiftReport(${c.id})">📄 Reporte</button>
                     </td>
                 </tr>
             `;
