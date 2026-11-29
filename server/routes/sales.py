@@ -1,5 +1,14 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from utils.shifts import auto_close_stale_shifts
+
+
+def _ensure_shift_state(db):
+    try:
+        auto_close_stale_shifts(db)
+    except Exception as e:
+        print(f'sales auto_close_stale_shifts error: {e}')
+
 
 def _current_user_id():
     try:
@@ -128,13 +137,24 @@ def create_sale():
             return jsonify({'error': 'No se especificaron artículos para la venta'}), 400
 
         db = Database(get_db_path())
+        _ensure_shift_state(db)
 
         # Todo el flujo dentro de una transacción atómica + candado de escritura:
         # la validación de stock y el descuento ocurren dentro del mismo bloque,
         # así dos cobros simultáneos no pueden restar stock dos veces.
         with db.write():
             # Bloqueo: requiere un turno de caja activo para registrar ventas
-            active_register = db.fetch_one("SELECT id FROM cash_registers WHERE status = 'open' ORDER BY id DESC LIMIT 1")
+            sale_dt = _dt.now().strftime('%Y-%m-%d %H:%M:%S')
+            # Intentar asignar al turno que cubre esta hora (evita asignar ventas a turnos pasados/futuros)
+            active_register = db.fetch_one('''
+                SELECT id FROM cash_registers
+                WHERE open_date <= ?
+                  AND (close_date IS NULL OR close_date >= ?)
+                ORDER BY (close_date IS NULL) DESC, open_date DESC
+                LIMIT 1
+            ''', (sale_dt, sale_dt))
+            if not active_register:
+                active_register = db.fetch_one("SELECT id FROM cash_registers WHERE status = 'open' ORDER BY id DESC LIMIT 1")
             if not active_register:
                 return jsonify({
                     'error': 'No hay un turno de caja abierto. Abre un turno antes de vender.',
@@ -465,6 +485,7 @@ def return_sale(sale_id):
             return jsonify({'error': 'No se especificaron artículos a devolver'}), 400
 
         db = Database(get_db_path())
+        _ensure_shift_state(db)
 
         # Transacción atómica: la devolución (stock, movimientos, estado) es todo o nada
         with db.write():
@@ -596,6 +617,7 @@ def cancel_sale(sale_id):
         owner_password = data.get('owner_password')
 
         db = Database(get_db_path())
+        _ensure_shift_state(db)
 
         # Transacción atómica: la cancelación (stock, movimientos, estado) es todo o nada
         with db.write():

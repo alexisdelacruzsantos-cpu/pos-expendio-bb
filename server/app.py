@@ -63,6 +63,11 @@ app.config['DB_PATH'] = db_path
 # Inicializar base de datos
 db = Database(app.config['DB_PATH'])
 db.init_db()
+try:
+    from utils.shifts import auto_close_stale_shifts
+    auto_close_stale_shifts(db)
+except Exception as e:
+    print(f'Inicio: error al cerrar turnos vencidos {e}')
 
 # Referencia compartida a la instancia de BD (el receptor de sync la necesita
 # para reconectar tras reemplazar pos.db en el host).

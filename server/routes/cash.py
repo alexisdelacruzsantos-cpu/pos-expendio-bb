@@ -2,12 +2,13 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 import sys
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from config import get_db_path
 from utils.database import Database
 from utils.security import Security
 from utils.permissions import is_admin
+from utils.shifts import auto_close_stale_shifts, stats_for_register as _stats_for_register
 
 cash_bp = Blueprint('cash', __name__)
 
@@ -32,45 +33,11 @@ def _record_action(db, register_id, actor_user_id, owner_user_id, action, reason
         print(f"shift_actions log error: {e}")
 
 
-def _stats_for_register(db, register):
-    if not register:
-        return {
-            'sales_total': 0,
-            'sales_count': 0,
-            'cash_total': 0,
-            'card_total': 0,
-            'mixed_total': 0,
-            'returns_total': 0
-        }
-    register_id = register['id']
-    totals = db.fetch_one('''
-        SELECT
-            COALESCE(SUM(total), 0) as sales_total,
-            COALESCE(SUM(CASE WHEN status != 'cancelled' AND status != 'returned' THEN 1 ELSE 0 END), 0) as sales_count,
-            COALESCE(SUM(CASE WHEN payment_method = 'cash' THEN total ELSE 0 END), 0) as cash_total,
-            COALESCE(SUM(CASE WHEN payment_method = 'card' THEN total ELSE 0 END), 0) as card_total,
-            COALESCE(SUM(CASE WHEN payment_method = 'mixed' THEN total ELSE 0 END), 0) as mixed_total
-        FROM sales
-        WHERE cash_register_id = ? AND closed = 0
-    ''', (register_id,))
-    returns = db.fetch_one('''
-        SELECT
-            COALESCE(SUM(amount), 0) as returns_total,
-            COALESCE(SUM(CASE WHEN refund_method = 'cash' THEN amount ELSE 0 END), 0) as cash_returns,
-            COALESCE(SUM(CASE WHEN refund_method = 'card' THEN amount ELSE 0 END), 0) as card_returns,
-            COALESCE(SUM(CASE WHEN refund_method = 'mixed' THEN amount ELSE 0 END), 0) as mixed_returns
-        FROM returns
-        WHERE cash_register_id = ?
-    ''', (register_id,))
-    returns_total = float(returns['returns_total'] or 0)
-    return {
-        'sales_total': round(float(totals['sales_total'] or 0) - returns_total, 2),
-        'sales_count': int(totals['sales_count'] or 0),
-        'cash_total': round(float(totals['cash_total'] or 0) - float(returns['cash_returns'] or 0), 2),
-        'card_total': round(float(totals['card_total'] or 0) - float(returns['card_returns'] or 0), 2),
-        'mixed_total': round(float(totals['mixed_total'] or 0) - float(returns['mixed_returns'] or 0), 2),
-        'returns_total': round(returns_total, 2)
-    }
+def _ensure_shift_state(db):
+    try:
+        auto_close_stale_shifts(db)
+    except Exception as e:
+        print(f'auto_close_stale_shifts error: {e}')
 
 
 def _serialize_register(register):
@@ -123,12 +90,13 @@ def _parse_sqlite_local_date(value):
 def get_active_shift():
     try:
         db = Database(get_db_path())
+        _ensure_shift_state(db)
         register = db.fetch_one('''
             SELECT cr.*, u.username, u.full_name as owner_full_name
             FROM cash_registers cr
             LEFT JOIN users u ON cr.user_id = u.id
             WHERE cr.status = 'open'
-            ORDER BY cr.open_date DESC
+            ORDER BY cr.open_date DESC, cr.id DESC
             LIMIT 1
         ''')
         if not register:
@@ -163,6 +131,7 @@ def open_cash():
         cashier_name = data.get('cashier_name', '')
 
         db = Database(get_db_path())
+        _ensure_shift_state(db)
 
         # Transacción atómica: apertura de turno (caja + registro de acción)
         with db.write():
@@ -211,11 +180,15 @@ def close_cash(cash_id):
         owner_password = data.get('owner_password')
 
         db = Database(get_db_path())
+        _ensure_shift_state(db)
 
         # Transacción atómica: cierre de turno (cierre + marcar ventas + acción)
         with db.write():
             register = db.fetch_one('SELECT * FROM cash_registers WHERE id = ? AND status = \'open\'', (cash_id,))
             if not register:
+                existing = db.fetch_one('SELECT status, open_date FROM cash_registers WHERE id = ?', (cash_id,))
+                if existing and existing['status'] == 'closed':
+                    return jsonify({'error': 'El turno ya fue cerrado automáticamente (no se puede operar en otro día)'}), 409
                 return jsonify({'error': 'Turno no encontrado o ya está cerrado'}), 404
 
             owner_user_id = register['user_id']
@@ -306,6 +279,7 @@ def close_and_open():
         owner_password = data.get('owner_password')
 
         db = Database(get_db_path())
+        _ensure_shift_state(db)
 
         # Transacción atómica: cierre + apertura del siguiente turno en un solo paso
         with db.write():
@@ -411,10 +385,11 @@ def close_and_open():
 def get_current_cash():
     try:
         db = Database(get_db_path())
+        _ensure_shift_state(db)
         register = db.fetch_one('''
             SELECT * FROM cash_registers
             WHERE status = 'open'
-            ORDER BY open_date DESC
+            ORDER BY open_date DESC, id DESC
             LIMIT 1
         ''')
         if not register:
@@ -434,8 +409,11 @@ def get_current_cash():
 def get_cash_registers():
     try:
         db = Database(get_db_path())
+        _ensure_shift_state(db)
         status = request.args.get('status')
         limit = request.args.get('limit')
+        date_from = request.args.get('date_from')
+        date_to = request.args.get('date_to')
         query = 'SELECT * FROM cash_registers WHERE 1=1'
         params = []
         if not is_admin():
@@ -444,6 +422,12 @@ def get_cash_registers():
         if status:
             query += ' AND status = ?'
             params.append(status)
+        if date_from:
+            query += ' AND DATE(open_date) >= ?'
+            params.append(date_from)
+        if date_to:
+            query += ' AND DATE(open_date) <= ?'
+            params.append(date_to)
         query += ' ORDER BY open_date DESC'
         if limit:
             try:
@@ -486,23 +470,9 @@ def get_cash_details(cash_id):
 def get_overdue_shifts():
     try:
         db = Database(get_db_path())
+        _ensure_shift_state(db)
         today = datetime.now().strftime('%Y-%m-%d')
-        yesterday = (datetime.now() - timedelta(days=1)).strftime('%Y-%m-%d')
         
-        # Check if there's an open shift from yesterday
-        where = "WHERE cr.status = 'open' AND DATE(cr.open_date) = ?"
-        params = [yesterday]
-        if not is_admin():
-            where += ' AND cr.user_id = ?'
-            params.append(_current_user_id())
-        yesterday_shift = db.fetch_one(f'''
-            SELECT cr.*, u.username, u.full_name as owner_full_name
-            FROM cash_registers cr
-            LEFT JOIN users u ON cr.user_id = u.id
-            {where}
-        ''', tuple(params))
-        
-        # Also get all open shifts from today (in case someone forgot to close yesterday's and opened another today)
         where = "WHERE cr.status = 'open' AND DATE(cr.open_date) = ?"
         params = [today]
         if not is_admin():
@@ -515,17 +485,11 @@ def get_overdue_shifts():
             {where}
         ''', tuple(params))
         
-        # Check if there are multiple open shifts (potential issue)
         open_today_count = len(today_shifts)
         
         result = {
-            'has_yesterday_open': yesterday_shift is not None,
-            'yesterday_shift': {
-                'id': yesterday_shift['id'],
-                'open_date': _parse_sqlite_local_date(yesterday_shift['open_date']),
-                'cashier_name': yesterday_shift['cashier_name'],
-                'user_id': yesterday_shift['user_id']
-            } if yesterday_shift else None,
+            'has_yesterday_open': False,
+            'yesterday_shift': None,
             'open_today_count': open_today_count,
             'today_shifts': [
                 {
@@ -546,6 +510,7 @@ def get_overdue_shifts():
 def get_cash_history():
     try:
         db = Database(get_db_path())
+        _ensure_shift_state(db)
         limit = request.args.get('limit', 50)
         date_from = request.args.get('date_from')
         date_to = request.args.get('date_to')
@@ -561,7 +526,15 @@ def get_cash_history():
             query += ' AND DATE(open_date) <= ?'
             params.append(date_to)
         query += ' ORDER BY open_date DESC LIMIT ?'
-        params.append(int(limit))
+        try:
+            limit_val = int(limit)
+            if limit_val < 1:
+                limit_val = 50
+            if limit_val > 1000:
+                limit_val = 1000
+        except (TypeError, ValueError):
+            limit_val = 50
+        params.append(limit_val)
         registers = db.fetch_all(query, params)
         return jsonify([_serialize_register(r) for r in registers]), 200
 
