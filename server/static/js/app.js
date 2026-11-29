@@ -523,7 +523,7 @@ function canAccessSection(section) {
         case 'orders': return view('products');
         case 'reports': return view('reports');
         case 'cash': return view('cash_register');
-        case 'settings': return view('settings');
+        case 'settings': return true;
         default: return true;
     }
 }
@@ -580,6 +580,7 @@ function forceShiftLogin(reason = 'No hay turno de caja activo. Inicia sesión d
     localStorage.removeItem('pos_token');
     localStorage.removeItem('pos_user');
     localStorage.removeItem('pos_permissions');
+    localStorage.removeItem('pos_admin_token');
     window.location.href = '/';
 }
 
@@ -1609,7 +1610,12 @@ async function showSection(section) {
             case 'cash': await Promise.all([checkCashRegister(), loadCashData(), loadCashHistory(), loadDayCuts(), loadMyShift()]); break;
             case 'promotions': await loadPromotions(); break;
             case 'import': resetImport(); break;
-            case 'settings': renderSettingsMenu(); showSettingsMenu(); break;
+            case 'settings':
+                if (!(await ensureAdminAccess())) {
+                    await showSection('sales');
+                    return;
+                }
+                renderSettingsMenu(); showSettingsMenu(); break;
         }
     } catch (e) {
         console.error('Error loading section', section, e);
@@ -1803,6 +1809,7 @@ async function logout() {
     localStorage.removeItem('pos_token');
     localStorage.removeItem('pos_user');
     localStorage.removeItem('pos_permissions');
+    localStorage.removeItem('pos_admin_token');
     shiftGateBlocking = false;
     window.location.href = '/';
 }
@@ -1814,26 +1821,116 @@ function getAuthHeaders() {
     };
 }
 
+// Elevación temporal a administrador (solo para Configuración)
+const ADMIN_ENDPOINT_RE = /^\/(settings|updates|maintenance|config|sync)(\/|$)/;
+
+function isAdminTokenValid() {
+    const token = localStorage.getItem('pos_admin_token');
+    if (!token) return false;
+    try {
+        const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        if (!payload.elevated || !payload.exp || payload.exp * 1000 <= Date.now()) {
+            localStorage.removeItem('pos_admin_token');
+            return false;
+        }
+        return true;
+    } catch (_) {
+        localStorage.removeItem('pos_admin_token');
+        return false;
+    }
+}
+
+function adminToken() {
+    return isAdminTokenValid() ? localStorage.getItem('pos_admin_token') : null;
+}
+
+function getAdminAuthHeader() {
+    const token = adminToken();
+    return token ? `Bearer ${token}` : null;
+}
+
+function promptAdminPassword() {
+    return new Promise(resolve => {
+        showModal('🔐 Acceso de administrador', `
+            <p style="font-size:13px;color:var(--text-light)">Esta sección es solo para administradores. Ingresa la contraseña para continuar.</p>
+            <form id="__adminPwForm" onsubmit="event.preventDefault();">
+                <div class="form-group">
+                    <label>Contraseña de administrador *</label>
+                    <input type="password" name="pw" required autocomplete="current-password">
+                </div>
+                <div style="display:flex;gap:8px;margin-top:16px">
+                    <button type="button" class="btn btn-secondary" style="flex:1" onclick="closeModal()">Cancelar</button>
+                    <button type="button" class="btn btn-primary" id="__adminPwConfirm" style="flex:1">Continuar</button>
+                </div>
+            </form>
+        `);
+        setTimeout(() => {
+            const confirmBtn = document.getElementById('__adminPwConfirm');
+            if (confirmBtn) {
+                confirmBtn.onclick = () => {
+                    const inp = document.querySelector('#__adminPwForm input[name="pw"]');
+                    const pw = inp ? inp.value : '';
+                    closeModal();
+                    resolve(pw || null);
+                };
+            }
+            const inp = document.querySelector('#__adminPwForm input[name="pw"]');
+            if (inp) inp.focus();
+        }, 50);
+    });
+}
+
+async function ensureAdminAccess() {
+    if (currentUser?.role === 'admin') return true;
+    if (isAdminTokenValid()) return true;
+    const pw = await promptAdminPassword();
+    if (!pw) return false;
+    try {
+        const res = await fetch(`${API_BASE}/auth/admin-unlock`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: pw })
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        localStorage.setItem('pos_admin_token', data.token);
+        showToast('Acceso de administrador activado por 30 minutos', 'success');
+        return true;
+    } catch (_) {
+        showToast('Contraseña de administrador incorrecta', 'error');
+        return false;
+    }
+}
+
 // API Helpers
 async function apiCall(endpoint, method = 'GET', body = null) {
+    const adminOnly = ADMIN_ENDPOINT_RE.test(endpoint) && currentUser?.role !== 'admin';
+    if (adminOnly && !isAdminTokenValid()) {
+        const ok = await ensureAdminAccess();
+        if (!ok) throw new Error('Acceso de administrador requerido');
+    }
+    const token = adminOnly ? adminToken() : localStorage.getItem('pos_token');
     const options = {
         method,
-        headers: getAuthHeaders()
+        headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+        }
     };
-    
+
     if (body) {
         options.body = JSON.stringify(body);
     }
-    
+
     const response = await fetch(`${API_BASE}${endpoint}`, options);
-    
+
     if (!response.ok) {
-        if (response.status === 401) {
+        if (response.status === 401 && !adminOnly) {
             logout();
         }
         throw new Error(await response.text());
     }
-    
+
     return response.json();
 }
 
@@ -1942,6 +2039,7 @@ function handleCloseSession() {
     localStorage.removeItem('pos_token');
     localStorage.removeItem('pos_user');
     localStorage.removeItem('pos_permissions');
+    localStorage.removeItem('pos_admin_token');
     shiftGateBlocking = false;
     showToast('Sesión cerrada. Redirigiendo al login...', 'info');
     window.location.href = '/';
@@ -10800,6 +10898,7 @@ async function loadMigrationExportSettings() {
 }
 
 async function generateMigrationFile() {
+    if (!(await ensureAdminAccess())) return;
     const result = document.getElementById('migrationExportResult');
     if (result) {
         result.innerHTML = '<p class="maintenance-note" style="margin-top:16px">Generando archivo de migración...</p>';
@@ -10808,7 +10907,7 @@ async function generateMigrationFile() {
         const response = await fetch('/api/config/migration/export', {
             method: 'POST',
             headers: {
-                'Authorization': localStorage.getItem('pos_token') ? 'Bearer ' + localStorage.getItem('pos_token') : '',
+                'Authorization': getAdminAuthHeader() || '',
                 'Content-Type': 'application/json'
             }
         });
@@ -10866,6 +10965,7 @@ async function loadMigrationImportSettings() {
 }
 
 async function previewMigrationFile() {
+    if (!(await ensureAdminAccess())) return;
     const fileInput = document.getElementById('migrationFileInput');
     const result = document.getElementById('migrationPreviewResult');
     if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
@@ -10947,6 +11047,7 @@ function renderMigrationPreview(data, resultEl) {
 }
 
 async function applyMigrationImport() {
+    if (!(await ensureAdminAccess())) return;
     if (!migrationPreviewFile) {
         showToast('No hay archivo cargado para importar', 'error');
         return;

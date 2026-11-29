@@ -1,5 +1,6 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt, get_jwt_identity
+from datetime import timedelta
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
@@ -64,6 +65,46 @@ def login():
     
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+@auth_bp.route('/admin-unlock', methods=['POST'])
+def admin_unlock():
+    """Elevación temporal a admin con contraseña de administrador (30 min)."""
+    data = request.get_json() or {}
+    password = data.get('password')
+    if not password:
+        return jsonify({'error': 'Contraseña requerida'}), 400
+
+    try:
+        db = Database(get_db_path())
+        admins = db.fetch_all(
+            '''SELECT id, username, full_name, password_hash FROM users
+               WHERE role = 'admin' AND active = 1'''
+        )
+        from utils.security import Security
+        security = Security()
+        admin = None
+        for candidate in admins:
+            if security.verify_password(password, candidate['password_hash']):
+                admin = candidate
+                break
+        if not admin:
+            return jsonify({'error': 'Contraseña de administrador incorrecta'}), 401
+
+        expires = timedelta(minutes=30)
+        token = create_access_token(
+            identity=str(admin['id']),
+            expires_delta=expires,
+            additional_claims={
+                'role': 'admin',
+                'full_name': admin['full_name'],
+                'username': admin['username'],
+                'elevated': True,
+            }
+        )
+        return jsonify({'token': token, 'expires_in': 1800}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 
 @auth_bp.route('/users', methods=['GET'])
 def list_users_for_autocomplete():
