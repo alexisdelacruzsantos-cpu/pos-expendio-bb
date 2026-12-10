@@ -1,15 +1,15 @@
 #!/bin/bash
-# POS EXPENDIO BB - Instalador para Linux (Deja en produccion)
+# POS Expendio Matamoros - Instalador para Linux (Deja en produccion)
 # Uso: sudo bash server/instalar_linux.sh
 set -e
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
-SERVICE_NAME="pos-expendio-bb"
+SERVICE_NAME="pos-expendio-matamoros"
 # El usuario real que lanzo el instalador (sudo pone SUDO_USER; si no, el de sesion).
 RUN_USER="${SUDO_USER:-$(logname 2>/dev/null || echo root)}"
 
 echo "=============================================="
-echo " POS EXPENDIO BB - Instalador Linux"
+echo " POS Expendio Matamoros - Instalador Linux"
 echo " Proyecto: $PROJECT"
 echo "=============================================="
 
@@ -45,7 +45,7 @@ echo "[4/4] Configurando autoinicio (systemd)..."
 UNIT="/etc/systemd/system/${SERVICE_NAME}.service"
 cat > "$UNIT" <<EOF
 [Unit]
-Description=POS EXPENDIO BB - Servidor principal
+Description=POS Expendio Matamoros - Servidor principal
 After=network.target
 
 [Service]

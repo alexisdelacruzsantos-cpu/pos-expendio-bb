@@ -1,4 +1,4 @@
-# POS EXPENDIO BB
+# POS Expendio Matamoros
 
 Sistema de Punto de Venta para Expendio de Pan Bimbo y Productos Barcel
 
@@ -29,7 +29,7 @@ y hacer doble clic en `instalar_vm.bat` (idealmente "Ejecutar como administrador
 2. Los instala en silencio.
 3. Pide un GitHub **Personal Access Token** (con permiso de lectura del repo privado).
 4. Clona el repo, crea el venv, instala dependencias (Flask, waitress, JWT).
-5. Registra el arranque automático "POS Expendio BB" al iniciar sesión.
+5. Registra el arranque automático "POS Expendio Matamoros" al iniciar sesión.
 
 Después solo hay que hacer doble clic en `server/start_pos.bat` y entrar a `http://127.0.0.1:5000`.
 
@@ -96,7 +96,7 @@ Permite detectar errores JS en consola y automatizar flujos de UI.
 ## Estructura del Proyecto
 
 ```
-POS-EXPENDIO-BB/
+POS-Expendio-Matamoros/
 ├── server/
 │   ├── app.py                    # Servidor principal Flask
 │   ├── requirements.txt         # Dependencias del servidor

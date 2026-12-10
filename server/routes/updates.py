@@ -20,7 +20,7 @@ from utils.permissions import require_permission
 
 updates_bp = Blueprint('updates', __name__)
 
-_UA = "SPA-POS-EXPENDIO-BB/1.0"
+_UA = "SPA-POS-Expendio-Matamoros/1.0"
 _RAW_VERSION_URL = "https://api.github.com/repos/{owner}/{repo}/contents/server/config.py?ref={branch}"
 _COMMITS_URL = "https://api.github.com/repos/{owner}/{repo}/commits?sha={branch}&per_page=30"
 _ZIPBALL_URL = "https://api.github.com/repos/{owner}/{repo}/zipball/{branch}"

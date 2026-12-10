@@ -1,4 +1,4 @@
-# AGENTS.md - Convenciones del repositorio POS-EXPENDIO-BB
+# AGENTS.md - Convenciones del repositorio POS-Expendio-Matamoros
 
 Guía para trabajar en este repo sin romper las reglas operativas del sistema.
 

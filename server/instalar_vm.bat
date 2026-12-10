@@ -1,6 +1,6 @@
 @echo off
 REM ===========================================================
-REM  POS EXPENDIO BB - Instalacion automatica (Windows 8.1)
+REM  POS Expendio Matamoros - Instalacion automatica (Windows 8.1)
 REM  Simplemente hazle doble clic AQUI (o "Ejecutar como
 REM  administrador"). Se encarga de bajar Python + Git, clonar
 REM  el repo, crear el venv, instalar y registrar el autoarranque.

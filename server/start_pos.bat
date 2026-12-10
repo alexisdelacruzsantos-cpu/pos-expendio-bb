@@ -1,12 +1,12 @@
 @echo off
 REM ===================================
-REM  POS EXPENDIO BB - Inicio
+REM  POS Expendio Matamoros - Inicio
 REM  Ejecutar siempre desde esta carpeta.
 REM  No requiere Python en el PATH si el venv ya existe.
 REM ===================================
 setlocal
 cd /d "%~dp0"
-title POS EXPENDIO BB
+title POS Expendio Matamoros
 
 if not exist "..\venv\Scripts\python.exe" (
     echo [POS] Entorno virtual no encontrado. Revisa el README o ejecuta instalar_servidor.bat
@@ -18,7 +18,7 @@ set "LOG=..\pos\logs\servidor.log"
 if not exist "..\pos\logs" mkdir "..\pos\logs"
 
 echo ===================================
-echo  POS EXPENDIO BB - Servidor principal
+echo  POS Expendio Matamoros - Servidor principal
 echo ===================================
 echo  URL:  http://localhost:5000
 echo  Log:  %LOG%

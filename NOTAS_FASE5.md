@@ -1,4 +1,4 @@
-# Notas de Desarrollo - POS EXPENDIO BB
+# Notas de Desarrollo - POS Expendio Matamoros
 
 ## Fase 5: Cortes de Caja
 

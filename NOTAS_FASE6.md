@@ -1,4 +1,4 @@
-# Notas de Desarrollo - POS EXPENDIO BB
+# Notas de Desarrollo - POS Expendio Matamoros
 
 ## Fase 6: App Móvil (Flutter)
 
@@ -108,7 +108,7 @@ mobile/lib/
 
 1. Backend local:
    ```bash
-   cd /home/alexis/POS-EXPENDIO-BB/server && source ../venv/bin/activate
+   cd /home/alexis/POS-Expendio-Matamoros/server && source ../venv/bin/activate
    (python app.py > /tmp/pos_server.log 2>&1 &)
    curl -s http://localhost:5000/api/health
    ```
@@ -117,7 +117,7 @@ mobile/lib/
 2. Compilar la app web (Flutter SDK está fuera del PATH, exportar)):
    ```bash
    export PATH="/home/alexis/.flutter-sdk/bin:$PATH"
-   cd /home/alexis/POS-EXPENDIO-BB/mobile
+   cd /home/alexis/POS-Expendio-Matamoros/mobile
    flutter pub get
    flutter analyze
    flutter build web --release
@@ -127,7 +127,7 @@ mobile/lib/
 
 3. Servir la app web (no reiniciar al recompilar: sirve directamente `build/web`):
    ```bash
-   python3 -m http.server 8080 --directory /home/alexis/POS-EXPENDIO-BB/mobile/build/web
+   python3 -m http.server 8080 --directory /home/alexis/POS-Expendio-Matamoros/mobile/build/web
    ```
 4. Probar en http://localhost:8080 → login `admin` / `admin123` → icono de red (dns) arriba
    para cambiar de servidor si hace falta.

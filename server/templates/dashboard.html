@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>POS EXPENDIO BB - Dashboard</title>
+    <title>POS Expendio Matamoros - Dashboard</title>
     <link rel="icon" type="image/png" href="/static/icons/icon-192.png">
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#0072ce">
@@ -725,6 +725,7 @@
                     <button class="tab-btn" onclick="showReportTab('inventory')">Inventario</button>
                     <button class="tab-btn" onclick="showReportTab('expiry')">Caducidad</button>
                     <button class="tab-btn" onclick="showReportTab('losses')">Mermas</button>
+                    <button class="tab-btn" onclick="showReportTab('stats')">Estadísticas</button>
                 </div>
 
                 <!-- VENTAS -->
@@ -896,6 +897,85 @@
                             <tr><th>Producto</th><th>Unidades perdidas</th><th>Pérdida $</th></tr>
                         </thead>
                         <tbody id="rpLossesBody"></tbody>
+                    </table>
+                </div>
+
+                <!-- ESTADÍSTICAS -->
+                <div class="report-content" id="reportStatsTab" style="display:none">
+                    <div class="report-toolbar">
+                        <input type="date" id="statsDateFrom" class="date-filter-input" title="Desde">
+                        <input type="date" id="statsDateTo" class="date-filter-input" title="Hasta">
+                        <select id="statsCategoryFilter" class="date-filter-input" style="min-width:220px" title="Categoría">
+                            <option value="">Todas las categorías</option>
+                        </select>
+                        <select id="statsLimit" class="date-filter-input" title="Top">
+                            <option value="10">Top 10</option>
+                            <option value="20">Top 20</option>
+                            <option value="50">Top 50</option>
+                        </select>
+                        <button class="btn btn-sm btn-primary" onclick="applyStatsReport()">Aplicar</button>
+                        <button class="btn btn-sm" onclick="setStatsRange('today')">Hoy</button>
+                        <button class="btn btn-sm" onclick="setStatsRange('yesterday')">Ayer</button>
+                        <button class="btn btn-sm" onclick="setStatsRange('week')">7 días</button>
+                        <button class="btn btn-sm" onclick="setStatsRange('month')">Mes actual</button>
+                        <button class="btn btn-sm" onclick="setStatsRange('lastmonth')">Mes anterior</button>
+                        <button class="btn btn-sm" onclick="setStatsRange('year')">Año actual</button>
+                    </div>
+
+                    <div class="reports-grid">
+                        <div class="report-card"><h3>💰 Ingresos</h3><div class="report-value" id="stRevenue">$0.00</div><div class="report-detail" id="stSales">0 ventas</div></div>
+                        <div class="report-card"><h3>📦 Unidades vendidas</h3><div class="report-value" id="stUnits">0</div><div class="report-detail" id="stAvgTicket">ticket prom. $0.00</div></div>
+                        <div class="report-card"><h3>📈 Utilidad bruta</h3><div class="report-value" id="stProfit">$0.00</div><div class="report-detail" id="stMargin">margen 0.00%</div></div>
+                        <div class="report-card warning"><h3>🕐 Hora pico</h3><div class="report-value" id="stPeakHour">—</div><div class="report-detail" id="stPeakHourDetail">sin datos</div></div>
+                    </div>
+
+                    <div class="report-card" style="margin:0 0 16px;padding:16px 18px">
+                        <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;justify-content:space-between">
+                            <div>
+                                <div style="font-size:12px;color:#6b7280;font-weight:700;text-transform:uppercase;letter-spacing:.04em">Producto más vendido (unidades)</div>
+                                <div id="stBestName" style="font-size:22px;font-weight:800;margin-top:6px;color:#111827">—</div>
+                                <div id="stBestMeta" style="color:#4b5563;margin-top:4px">Selecciona un periodo para ver estadísticas</div>
+                            </div>
+                            <div style="display:flex;gap:18px;flex-wrap:wrap">
+                                <div><div style="font-size:11px;color:#6b7280">Unidades</div><div id="stBestUnits" style="font-size:20px;font-weight:700">0</div></div>
+                                <div><div style="font-size:11px;color:#6b7280">Ingreso</div><div id="stBestRevenue" style="font-size:20px;font-weight:700">$0.00</div></div>
+                                <div><div style="font-size:11px;color:#6b7280">Utilidad</div><div id="stBestProfit" style="font-size:20px;font-weight:700">$0.00</div></div>
+                            </div>
+                        </div>
+                        <div id="stBestContext" style="margin-top:10px;font-size:12px;color:#6b7280"></div>
+                    </div>
+
+                    <div id="stComparison" class="report-detail" style="margin:0 0 14px;padding:10px 12px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;display:none"></div>
+
+                    <div class="reports-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:16px">
+                        <div class="report-card"><h3>🏆 Más ingreso</h3><div class="report-value" id="stTopRevenueName" style="font-size:18px">—</div><div class="report-detail" id="stTopRevenueVal">$0.00</div></div>
+                        <div class="report-card"><h3>💎 Más utilidad</h3><div class="report-value" id="stTopProfitName" style="font-size:18px">—</div><div class="report-detail" id="stTopProfitVal">$0.00</div></div>
+                        <div class="report-card"><h3>📊 Día más fuerte</h3><div class="report-value" id="stBestDay" style="font-size:18px">—</div><div class="report-detail" id="stBestDayVal">$0.00</div></div>
+                    </div>
+
+                    <h4 style="margin:0 0 8px">Ranking de productos (más vendidos)</h4>
+                    <table class="data-table">
+                        <thead><tr><th>#</th><th>Producto</th><th>Categoría</th><th>Unidades</th><th>Ingresos</th><th>Costo</th><th>Utilidad</th><th>Margen</th><th>% Part.</th></tr></thead>
+                        <tbody id="stTopProductsBody"><tr><td colspan="9" style="text-align:center;padding:20px;color:#6b7280">Cargando...</td></tr></tbody>
+                    </table>
+
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;margin-top:20px">
+                        <div>
+                            <h4 style="margin:0 0 8px">Ventas por categoría</h4>
+                            <table class="data-table"><thead><tr><th>Categoría</th><th>Unidades</th><th>Ingresos</th><th>Utilidad</th><th>%</th></tr></thead>
+                            <tbody id="stByCategoryBody"><tr><td colspan="5" style="text-align:center;padding:16px;color:#6b7280">—</td></tr></tbody></table>
+                        </div>
+                        <div>
+                            <h4 style="margin:0 0 8px">Ventas por hora (pico)</h4>
+                            <table class="data-table"><thead><tr><th>Hora</th><th>Ventas</th><th>Unidades</th><th>Ingreso</th></tr></thead>
+                            <tbody id="stByHourBody"><tr><td colspan="4" style="text-align:center;padding:16px;color:#6b7280">—</td></tr></tbody></table>
+                        </div>
+                    </div>
+
+                    <h4 style="margin:20px 0 8px">Productos sin ventas en el periodo (rotación lenta)</h4>
+                    <table class="data-table" style="max-width:760px">
+                        <thead><tr><th>Producto</th><th>Categoría</th><th>Existencia actual</th></tr></thead>
+                        <tbody id="stSlowBody"><tr><td colspan="3" style="text-align:center;padding:16px;color:#6b7280">—</td></tr></tbody>
                     </table>
                 </div>
             </section>

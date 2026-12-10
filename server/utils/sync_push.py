@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-POS EXPENDIO BB - Emisor de sincronización hacia el host (Fase 7).
+POS Expendio Matamoros - Emisor de sincronización hacia el host (Fase 7).
 
 La tienda sube un snapshot WAL-safe de su base de datos (gzip) al endpoint
 /api/sync/db del host configurado. Solo se sube si el contenido cambió (SHA256

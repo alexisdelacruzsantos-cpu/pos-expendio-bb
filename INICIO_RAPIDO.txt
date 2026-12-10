@@ -1,10 +1,10 @@
-# POS-EXPENDIO-BB - Inicio Rápido
+# POS-Expendio-Matamoros - Inicio Rápido
 
 ## Entorno de desarrollo (Linux)
 
 ### Para iniciar el servidor
 ```bash
-cd /home/alexis/POS-EXPENDIO-BB/server
+cd /home/alexis/POS-Expendio-Matamoros/server
 source ../venv/bin/activate
 python app.py
 ```
@@ -34,7 +34,7 @@ Presiona `Ctrl+C` en la terminal donde está corriendo (hace checkpoint del WAL 
 - **Detener:** cerrar la ventana o presionar `Ctrl+C` (hace checkpoint + respaldo final).
 
 ### Arranque automático
-- Al instalar con `instalar_servidor.bat` queda registrado como tarea de Windows **"POS Expendio BB"** que arranca el servidor al iniciar sesión.
+- Al instalar con `instalar_servidor.bat` queda registrado como tarea de Windows **"POS Expendio Matamoros"** que arranca el servidor al iniciar sesión.
 - Para quitarlo: `server\quitar_autoinicio.bat` (como Administrador).
 
 ### Notas de operación

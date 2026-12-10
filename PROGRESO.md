@@ -1,7 +1,7 @@
 # PAN BIMBO POS - Progreso del Proyecto
 
 ## Información del Proyecto
-- **Nombre:** POS-EXPENDIO-BB (Expendio Bimbo y Barcel)
+- **Nombre:** POS-Expendio-Matamoros (Expendio Bimbo y Barcel)
 - **Tipo:** Sistema de Punto de Venta
 - **Versión POS:** 1.4.2 · **Versión app móvil:** 1.2.2+142
 - **Fecha inicio:** 01/09/2026
@@ -65,7 +65,7 @@
 ## Estructura del Proyecto
 
 ```
-POS-EXPENDIO-BB/
+POS-Expendio-Matamoros/
 ├── server/
 │   ├── app.py                    # Servidor principal Flask
 │   ├── config.py                 # Configuración (APP_VERSION 1.4.2)
@@ -198,7 +198,7 @@ POS-EXPENDIO-BB/
 
 ### Paso 1: Abrir terminal y navegar al proyecto
 ```bash
-cd /home/alexis/POS-EXPENDIO-BB/server
+cd /home/alexis/POS-Expendio-Matamoros/server
 ```
 
 ### Paso 2: Activar entorno virtual
@@ -221,12 +221,12 @@ python app.py
 
 | Archivo | Descripción |
 |---------|-------------|
-| `/home/alexis/POS-EXPENDIO-BB/README.md` | Documentación general |
-| `/home/alexis/POS-EXPENDIO-BB/server/app.py` | Servidor principal |
-| `/home/alexis/POS-EXPENDIO-BB/server/static/data/pos.db` | Base de datos |
-| `/home/alexis/POS-EXPENDIO-BB/PLAN_FINAL.md` | Plan de desarrollo actualizado |
-| `/home/alexis/POS-EXPENDIO-BB/PROCESO_RELEASE.md` | Flujo de publicación/actualizaciones |
-| `/home/alexis/POS-EXPENDIO-BB/AGENTS.md` | Convenciones del repositorio |
+| `/home/alexis/POS-Expendio-Matamoros/README.md` | Documentación general |
+| `/home/alexis/POS-Expendio-Matamoros/server/app.py` | Servidor principal |
+| `/home/alexis/POS-Expendio-Matamoros/server/static/data/pos.db` | Base de datos |
+| `/home/alexis/POS-Expendio-Matamoros/PLAN_FINAL.md` | Plan de desarrollo actualizado |
+| `/home/alexis/POS-Expendio-Matamoros/PROCESO_RELEASE.md` | Flujo de publicación/actualizaciones |
+| `/home/alexis/POS-Expendio-Matamoros/AGENTS.md` | Convenciones del repositorio |
 
 ---
 

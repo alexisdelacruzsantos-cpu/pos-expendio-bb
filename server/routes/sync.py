@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-POS EXPENDIO BB - Receptor de la BD subida por la tienda (host, Fase 7).
+POS Expendio Matamoros - Receptor de la BD subida por la tienda (host, Fase 7).
 
 Solo es útil en el HOST (espejo de solo lectura): recibe el snapshot gzip de la
 base, lo valida (integridad + SHA) y lo reemplaza de forma atómica, luego

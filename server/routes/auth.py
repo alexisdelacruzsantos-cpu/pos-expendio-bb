@@ -1,6 +1,5 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import create_access_token, jwt_required, get_jwt, get_jwt_identity
-from datetime import timedelta
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
@@ -68,7 +67,7 @@ def login():
 
 @auth_bp.route('/admin-unlock', methods=['POST'])
 def admin_unlock():
-    """Elevación temporal a admin con contraseña de administrador (30 min)."""
+    """Elevación a admin con contraseña de administrador; se revoca al salir de Configuración."""
     data = request.get_json() or {}
     password = data.get('password')
     if not password:
@@ -90,10 +89,8 @@ def admin_unlock():
         if not admin:
             return jsonify({'error': 'Contraseña de administrador incorrecta'}), 401
 
-        expires = timedelta(minutes=30)
         token = create_access_token(
             identity=str(admin['id']),
-            expires_delta=expires,
             additional_claims={
                 'role': 'admin',
                 'full_name': admin['full_name'],
@@ -101,7 +98,7 @@ def admin_unlock():
                 'elevated': True,
             }
         )
-        return jsonify({'token': token, 'expires_in': 1800}), 200
+        return jsonify({'token': token}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 

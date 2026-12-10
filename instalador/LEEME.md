@@ -1,4 +1,4 @@
-# LEEME - Instalador POS EXPENDIO BB (Windows, 100% offline desde USB)
+# LEEME - Instalador POS Expendio Matamoros (Windows, 100% offline desde USB)
 
 ## Qué es
 
@@ -8,11 +8,11 @@ exactamente la secuencia validada en la VM de Windows 8.1 (`NOTAS_DESPLIEGUE.md`
 
 1. **UCRT / VC++ Redistributable** si falta `api-ms-win-crt-*` (Windows 8.1).
 2. **Python 3.9.13** (la única versión que instala y corre en Windows 8.1).
-3. Extrae el **repositorio completo** (`pos-expendio-bb.zip`) a `C:\POS\pos-expendio-bb`.
+3. Extrae el **repositorio completo** (`pos-expendio-matamoros.zip`) a `C:\POS\pos-expendio-matamoros`.
 4. Crea **venv** e instala las dependencias **offline** desde `wheels/`.
 5. **Firefox 115 ESR** (IE11 no soporta el login del sistema).
 6. **Auto-logon** opcional (arranca solo al encender la PC).
-7. Tarea **ONLOGON "POS Expendio BB"** → `iniciar_silencioso.bat`.
+7. Tarea **ONLOGON "POS Expendio Matamoros"** → `iniciar_silencioso.bat`.
 8. **Verificación**: arranca el servidor, comprueba `/api/health` y login `admin/admin123`.
 
 Al terminar, la PC queda encendida → inicia sesión sola → arranca el servidor → se
@@ -31,7 +31,7 @@ instalador/
     ├── vc_redist.x64.exe       # VC++ 2015-2019 (incluye UCRT)
     ├── python-3.9.13-amd64.exe # Python 3.9 (32/64)
     ├── firefox_setup.exe       # Firefox 115 ESR (win64, es)
-    ├── pos-expendio-bb.zip     # Código del sistema (sin venv, sin BD, sin .git)
+    ├── pos-expendio-matamoros.zip     # Código del sistema (sin venv, sin BD, sin .git)
     └── wheels/                 # 20 wheels para pip --no-index (offline)
 ```
 
@@ -43,7 +43,7 @@ PyInstaller **no compila de Linux a Windows**, así que se compila en la VM:
 
 1. Arranca la VM Windows 8.1 (`vboxmanage startvm ...`).
 2. Copia la carpeta `instalador/` a la VM por la carpeta compartida:
-   - En el host: `cp -r /home/alexis/POS-EXPENDIO-BB/instalador /home/alexis/Shared/`
+   - En el host: `cp -r /home/alexis/POS-Expendio-Matamoros/instalador /home/alexis/Shared/`
    - En la VM: `Z:` → `instalador/`.
 3. En la VM, con **doble clic** en `instalador\build_exe.bat`.
    - Usa el Python 3.9 ya instalado en la VM; si falta PyInstaller lo instala
@@ -64,12 +64,12 @@ PyInstaller **no compila de Linux a Windows**, así que se compila en la VM:
 2. En la PC de la tienda, doble clic en `InstaladorPOS.exe` (Windows 8.1 o 10 x64).
 3. Si hay UAC, pulsa **Sí**.
 4. Configuración:
-   - **Carpeta destino**: dejar `C:\POS\pos-expendio-bb` (sin espacios).
+   - **Carpeta destino**: dejar `C:\POS\pos-expendio-matamoros` (sin espacios).
    - **Firefox 115 ESR**: dejar marcado la primera vez.
    - **Auto-logon**: opcional. Si se marca, escribir el usuario y contraseña de
      Windows de la PC para que arranque sola.
 5. Pulsa **Iniciar instalación** y espera (5–10 min, la barra avanza los 8 pasos).
-6. Al final verás _Instalación completada_. En `C:\POS\pos-expendio-bb\pos\logs\servidor.log`
+6. Al final verás _Instalación completada_. En `C:\POS\pos-expendio-matamoros\pos\logs\servidor.log`
    queda el registro del servidor.
 
 Con el equipo encendido: se enciende solo → login automático (si se configuró) →
@@ -84,8 +84,8 @@ desde el módulo de configuración si se desea).
 
 Si solo se quiere arrancar el servidor en una PC que ya fue instalada:
 
-- `C:\POS\pos-expendio-bb\server\start_pos.bat` — consola manual (con ventana y `pause`).
-- La tarea programada "POS Expendio BB" (ONLOGON) llama al launcher silencioso
+- `C:\POS\pos-expendio-matamoros\server\start_pos.bat` — consola manual (con ventana y `pause`).
+- La tarea programada "POS Expendio Matamoros" (ONLOGON) llama al launcher silencioso
   `C:\POS\iniciar_silencioso.bat` (sin ventana).
 
 ---

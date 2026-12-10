@@ -1,4 +1,4 @@
-// POS EXPENDIO BB - JavaScript Principal
+// POS Expendio Matamoros - JavaScript Principal
 
 const API_BASE = '/api';
 let currentUser = null;
@@ -538,6 +538,7 @@ function applyRoleVisibility() {
 }
 
 // Estado del turno activo (caché en memoria)
+let currentSection = null;
 let activeShift = null;
 let shiftGateInFlight = false;
 let shiftGateBlocking = false;
@@ -1577,6 +1578,11 @@ async function showSection(section) {
         }
         return;
     }
+    if (currentSection === 'settings' && section !== 'settings') {
+        localStorage.removeItem('pos_admin_token');
+    }
+    currentSection = section;
+
     document.querySelectorAll('.content-section').forEach(s => s.classList.remove('active'));
     document.getElementById(`${section}Section`).classList.add('active');
     syncPosSearchFilters();
@@ -1821,7 +1827,7 @@ function getAuthHeaders() {
     };
 }
 
-// Elevación temporal a administrador (solo para Configuración)
+// Elevación a administrador (se revoca al salir de Configuración o al cerrar sesión)
 const ADMIN_ENDPOINT_RE = /^\/(settings|updates|maintenance|config|sync)(\/|$)/;
 
 function isAdminTokenValid() {
@@ -1894,7 +1900,7 @@ async function ensureAdminAccess() {
         if (!res.ok) throw new Error(await res.text());
         const data = await res.json();
         localStorage.setItem('pos_admin_token', data.token);
-        showToast('Acceso de administrador activado por 30 minutos', 'success');
+        showToast('Acceso de administrador activado. Se desactiva al salir de Configuración', 'success');
         return true;
     } catch (_) {
         showToast('Contraseña de administrador incorrecta', 'error');
@@ -3486,7 +3492,7 @@ function exportSalesPdf() {
             h2 { font-size: 14px; margin: 18px 0 6px; }
         </style></head><body>
         <h1>REPORTE DE VENTAS</h1>
-        <div class="meta">Periodo: ${escapeHtml(salesPeriodLabel)} · Generado por POS EXPENDIO BB</div>
+        <div class="meta">Periodo: ${escapeHtml(salesPeriodLabel)} · Generado por POS Expendio Matamoros</div>
         <div class="cards">
             <div class="card"><div class="lab">Ventas</div><div class="val">${s.sales || 0}</div></div>
             <div class="card"><div class="lab">Monto</div><div class="val">$${Number(s.total || 0).toFixed(2)}</div></div>
@@ -3719,19 +3725,218 @@ async function loadLossesReport() {
     }
 }
 
+let productStatsRaw = null;
+
 function showReportTab(tab) {
-    const ids = { sales: 'reportSalesTab', inventory: 'reportInventoryTab', expiry: 'reportExpiryTab', losses: 'reportLossesTab' };
-    const activators = { sales: 'Ventas', inventory: 'Inventario', expiry: 'Caducidad', losses: 'Mermas' };
+    const ids = { sales: 'reportSalesTab', inventory: 'reportInventoryTab', expiry: 'reportExpiryTab', losses: 'reportLossesTab', stats: 'reportStatsTab' };
+    const activators = { sales: 'Ventas', inventory: 'Inventario', expiry: 'Caducidad', losses: 'Mermas', stats: 'Estadísticas' };
     document.querySelectorAll('#reportsSection .tab-btn').forEach(btn => {
         btn.classList.toggle('active', btn.textContent.includes(activators[tab]));
     });
     Object.entries(ids).forEach(([key, id]) => {
-        document.getElementById(id).style.display = key === tab ? 'block' : 'none';
+        const el = document.getElementById(id);
+        if (el) el.style.display = key === tab ? 'block' : 'none';
     });
     if (tab === 'sales') applySalesReport();
     if (tab === 'inventory') loadInventoryReport();
     if (tab === 'expiry') loadExpiryReport();
     if (tab === 'losses') loadLossesReport();
+    if (tab === 'stats') { ensureStatsFilters(); loadProductStats(); }
+}
+
+function ensureStatsFilters() {
+    const from = document.getElementById('statsDateFrom');
+    const to = document.getElementById('statsDateTo');
+    if (from && !from.value) from.value = localDateStr(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+    if (to && !to.value) to.value = todayLocalStr();
+    loadStatsCategories();
+}
+
+let _statsCatsLoaded = false;
+async function loadStatsCategories() {
+    if (_statsCatsLoaded) return;
+    const sel = document.getElementById('statsCategoryFilter');
+    if (!sel) return;
+    try {
+        const data = await apiCall('/products/departments');
+        const deps = (data && data.departments) || [];
+        sel.innerHTML = '<option value="">Todas las categorías</option>' + deps.map(d => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
+        _statsCatsLoaded = true;
+    } catch (e) {
+        // keep default option; don't block report
+        console.warn('No se pudieron cargar categorías para estadísticas', e);
+    }
+}
+
+function setStatsRange(kind) {
+    const end = new Date();
+    let start = new Date(end);
+    if (kind === 'yesterday') start.setDate(start.getDate() - 1);
+    else if (kind === 'week') start.setDate(start.getDate() - 6);
+    else if (kind === 'month') start = new Date(end.getFullYear(), end.getMonth(), 1);
+    else if (kind === 'lastmonth') {
+        const lastEnd = new Date(end.getFullYear(), end.getMonth(), 0);
+        start = new Date(lastEnd.getFullYear(), lastEnd.getMonth(), 1);
+        document.getElementById('statsDateFrom').value = localDateStr(start);
+        document.getElementById('statsDateTo').value = localDateStr(lastEnd);
+        loadProductStats();
+        return;
+    } else if (kind === 'year') start = new Date(end.getFullYear(), 0, 1);
+    document.getElementById('statsDateFrom').value = localDateStr(start);
+    document.getElementById('statsDateTo').value = localDateStr(end);
+    loadProductStats();
+}
+
+function applyStatsReport() { loadProductStats(); }
+
+function _fmtMoney(v) { return '$' + Number(v || 0).toFixed(2); }
+function _fmtQty(v) { const n = Number(v || 0); return Number.isInteger(n) ? String(n) : n.toFixed(2); }
+function _pctDelta(d) {
+    if (!d || d.pct === null || d.pct === undefined) return '<span style="color:#6b7280">sin base previa</span>';
+    const up = d.diff >= 0;
+    const color = up ? '#16a34a' : '#dc2626';
+    const arrow = up ? '▲' : '▼';
+    return `<span style="color:${color};font-weight:600">${arrow} ${Math.abs(d.pct).toFixed(1)}%</span> <span style="color:#6b7280">(antes ${Number(d.previous || 0).toFixed(2)})</span>`;
+}
+
+async function loadProductStats() {
+    const from = document.getElementById('statsDateFrom').value || todayLocalStr();
+    const to = document.getElementById('statsDateTo').value || todayLocalStr();
+    const categoryId = (document.getElementById('statsCategoryFilter').value || '').trim();
+    const limit = document.getElementById('statsLimit').value || '10';
+    const params = new URLSearchParams({ date_from: from, date_to: to, limit });
+    if (categoryId) params.set('category_id', categoryId);
+    try {
+        const data = await apiCall(`/reports/product-stats?${params.toString()}`);
+        productStatsRaw = data;
+        renderProductStats(data);
+    } catch (e) {
+        console.error('Error cargando estadísticas', e);
+        showToast('No se pudieron cargar las estadísticas', 'error');
+    }
+}
+
+function renderProductStats(data) {
+    const s = (data && data.summary) || {};
+    const best = data && data.best_by_units;
+    const catName = (data && data.filters && data.filters.category_name) || '';
+    const catLabel = catName ? `Categoría: <strong>${escapeHtml(catName)}</strong>` : 'Todas las categorías';
+
+    document.getElementById('stRevenue').textContent = _fmtMoney(s.revenue);
+    document.getElementById('stSales').textContent = `${s.sales || 0} ventas`;
+    document.getElementById('stUnits').textContent = _fmtQty(s.units);
+    document.getElementById('stAvgTicket').textContent = `ticket prom. ${_fmtMoney(s.avg_ticket)}`;
+    document.getElementById('stProfit').textContent = _fmtMoney(s.profit);
+    document.getElementById('stMargin').textContent = `margen ${Number(s.margin_pct || 0).toFixed(2)}%`;
+
+    // Peak hour
+    let peak = null;
+    (data.by_hour || []).forEach(h => { if (!peak || Number(h.revenue) > Number(peak.revenue)) peak = h; });
+    if (peak) {
+        const hh = String(peak.hour).padStart(2, '0');
+        document.getElementById('stPeakHour').textContent = `${hh}:00`;
+        document.getElementById('stPeakHourDetail').textContent = `${_fmtMoney(peak.revenue)} · ${peak.sales} ventas`;
+    } else {
+        document.getElementById('stPeakHour').textContent = '—';
+        document.getElementById('stPeakHourDetail').textContent = 'sin datos';
+    }
+
+    // Best seller
+    if (best) {
+        document.getElementById('stBestName').textContent = best.name || '—';
+        document.getElementById('stBestMeta').textContent = `${best.category_name || 'Sin categoría'}${best.barcode ? ' · ' + best.barcode : ''}`;
+        document.getElementById('stBestUnits').textContent = _fmtQty(best.quantity);
+        document.getElementById('stBestRevenue').textContent = _fmtMoney(best.revenue);
+        document.getElementById('stBestProfit').textContent = _fmtMoney(best.profit);
+        document.getElementById('stBestContext').innerHTML = `${catLabel} · periodo ${escapeHtml((data.filters && data.filters.date_from) || '')} al ${escapeHtml((data.filters && data.filters.date_to) || '')}`;
+    } else {
+        document.getElementById('stBestName').textContent = 'Sin ventas en el periodo';
+        document.getElementById('stBestMeta').textContent = 'No hay productos vendidos con los filtros seleccionados.';
+        document.getElementById('stBestUnits').textContent = '0';
+        document.getElementById('stBestRevenue').textContent = '$0.00';
+        document.getElementById('stBestProfit').textContent = '$0.00';
+        document.getElementById('stBestContext').innerHTML = catLabel;
+    }
+
+    // Top revenue / profit
+    const br = data.best_by_revenue;
+    const bp = data.best_by_profit;
+    document.getElementById('stTopRevenueName').textContent = br ? br.name : '—';
+    document.getElementById('stTopRevenueVal').textContent = br ? `${_fmtMoney(br.revenue)} · ${_fmtQty(br.quantity)} uds` : '$0.00';
+    document.getElementById('stTopProfitName').textContent = bp ? bp.name : '—';
+    document.getElementById('stTopProfitVal').textContent = bp ? `${_fmtMoney(bp.profit)} · margen ${Number(bp.margin_pct||0).toFixed(1)}%` : '$0.00';
+
+    // Best weekday
+    let bestDay = null;
+    (data.by_weekday || []).forEach(d => { if (!bestDay || Number(d.revenue) > Number(bestDay.revenue)) bestDay = d; });
+    document.getElementById('stBestDay').textContent = bestDay ? bestDay.name : '—';
+    document.getElementById('stBestDayVal').textContent = bestDay ? `${_fmtMoney(bestDay.revenue)} · ${bestDay.sales} ventas` : '$0.00';
+
+    // Comparison
+    const cmp = data.comparison;
+    const cmpEl = document.getElementById('stComparison');
+    if (cmp && cmp.previous_period) {
+        const d = cmp.deltas || {};
+        cmpEl.style.display = 'block';
+        cmpEl.innerHTML = `<strong>Comparación vs periodo anterior</strong> (${escapeHtml(cmp.previous_period.date_from)} al ${escapeHtml(cmp.previous_period.date_to)}): `
+            + `Ingresos ${_pctDelta(d.revenue)} · Unidades ${_pctDelta(d.units)} · Utilidad ${_pctDelta(d.profit)} · Ticket ${_pctDelta(d.avg_ticket)}`;
+    } else {
+        cmpEl.style.display = 'none';
+        cmpEl.innerHTML = '';
+    }
+
+    // Ranking table
+    const body = document.getElementById('stTopProductsBody');
+    const rows = data.top_by_units || [];
+    if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:20px;color:#6b7280">Sin ventas en el periodo</td></tr>';
+    } else {
+        body.innerHTML = rows.map((p, i) => `
+            <tr class="${i === 0 ? 'stats-best-row' : ''}">
+                <td>${i + 1}</td>
+                <td><strong>${escapeHtml(p.name || '')}</strong>${p.barcode ? `<div style="font-size:11px;color:#6b7280">${escapeHtml(p.barcode)}</div>` : ''}</td>
+                <td>${escapeHtml(p.category_name || '—')}</td>
+                <td>${_fmtQty(p.quantity)}</td>
+                <td>${_fmtMoney(p.revenue)}</td>
+                <td>${_fmtMoney(p.cost)}</td>
+                <td style="font-weight:600;color:${Number(p.profit) >= 0 ? '#166534' : '#dc2626'}">${_fmtMoney(p.profit)}</td>
+                <td>${Number(p.margin_pct || 0).toFixed(1)}%</td>
+                <td>${Number(p.share_pct || 0).toFixed(1)}%</td>
+            </tr>`).join('');
+    }
+
+    // By category
+    const catBody = document.getElementById('stByCategoryBody');
+    const cats = data.by_category || [];
+    catBody.innerHTML = cats.length ? cats.map(c => `
+        <tr>
+            <td>${escapeHtml(c.category_name || 'Sin categoría')}</td>
+            <td>${_fmtQty(c.units)}</td>
+            <td>${_fmtMoney(c.revenue)}</td>
+            <td style="color:${Number(c.profit)>=0?'#166534':'#dc2626'}">${_fmtMoney(c.profit)}</td>
+            <td>${Number(c.share_pct || 0).toFixed(1)}%</td>
+        </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;padding:16px;color:#6b7280">Sin datos</td></tr>';
+
+    // By hour
+    const hourBody = document.getElementById('stByHourBody');
+    const hours = (data.by_hour || []).slice().sort((a,b)=>Number(b.revenue)-Number(a.revenue));
+    hourBody.innerHTML = hours.length ? hours.map(h => `
+        <tr>
+            <td>${String(h.hour).padStart(2,'0')}:00</td>
+            <td>${h.sales || 0}</td>
+            <td>${_fmtQty(h.units)}</td>
+            <td>${_fmtMoney(h.revenue)}</td>
+        </tr>`).join('') : '<tr><td colspan="4" style="text-align:center;padding:16px;color:#6b7280">Sin datos</td></tr>';
+
+    // Slow movers
+    const slowBody = document.getElementById('stSlowBody');
+    const slow = data.slow_movers || [];
+    slowBody.innerHTML = slow.length ? slow.map(p => `
+        <tr>
+            <td>${escapeHtml(p.name || '')}${p.barcode ? `<div style="font-size:11px;color:#6b7280">${escapeHtml(p.barcode)}</div>` : ''}</td>
+            <td>${escapeHtml(p.category_name || '—')}</td>
+            <td>${_fmtQty(p.stock)}</td>
+        </tr>`).join('') : '<tr><td colspan="3" style="text-align:center;padding:16px;color:#6b7280">Sin productos sin venta (o sin filtros)</td></tr>';
 }
 
 async function loadInventory() {
@@ -5058,7 +5263,7 @@ function exportOrderPng() {
     ctx.font = '11px Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('Reporte generado por POS EXPENDIO BB', W / 2, H - 16);
+    ctx.fillText('Reporte generado por POS Expendio Matamoros', W / 2, H - 16);
 
     canvas.toBlob((blob) => {
         if (!blob) {
@@ -6236,7 +6441,7 @@ function renderSaleTicket(sale) {
     container.innerHTML = `
         <div class="sh-ticket-sheet">
             ${stamp}
-            <h3>🥖 POS EXPENDIO BB</h3>
+            <h3>🥖 POS Expendio Matamoros</h3>
             <div class="sh-ticket-sub">Ticket #${sale.id} (folio)</div>
             <div class="sh-ticket-sub">${dateStr}</div>
             ${sale.customer_name ? `<div class="sh-ticket-sub">Cliente: ${escapeHtml(sale.customer_name)}</div>` : ''}
@@ -7024,7 +7229,7 @@ function showTicketModal(sale) {
     const html = `
         <div class="ticket" id="ticketPrint">
             <div class="ticket-header">
-                <h2>🥖 POS EXPENDIO BB</h2>
+                <h2>🥖 POS Expendio Matamoros</h2>
                 <p>Pan Bimbo & Productos Barcel</p>
                 <p>Ticket #${sale.sale_id}</p>
                 <p>${dateStr} ${timeStr}</p>
@@ -7340,7 +7545,7 @@ function showCloseReceipt(cash, result) {
         <div class="ticket" id="cashClosePrint">
             <div class="ticket-header">
                 <h2>🥖 CORTE DE CAJA</h2>
-                <p>POS EXPENDIO BB</p>
+                <p>POS Expendio Matamoros</p>
                 <p>Corte #${cash.id}</p>
                 <p>Apertura: ${new Date(cash.open_date).toLocaleString('es-MX')}</p>
                 <p>Cierre: ${new Date().toLocaleString('es-MX')}</p>
@@ -7812,7 +8017,7 @@ tr.total td { background: #f3f8fc; font-weight: bold; }
 @media print { .bar { display: none; } }
 </style></head><body>
 <div class="bar"><button onclick="window.print()" style="padding:8px 14px;font-size:11pt;cursor:pointer">🖨️ Imprimir / Guardar como PDF</button> <span class="nota">También puedes usar Ctrl+P</span></div>
-<h1>POS EXPENDIO BB — Reporte de turno de caja</h1>
+<h1>POS Expendio Matamoros — Reporte de turno de caja</h1>
 <div class="sub">Turno #${c.id} &nbsp;|&nbsp; generado ${fecha(new Date().toISOString())}</div>
 <h2>1. Datos del turno</h2>
 <table>
@@ -7975,7 +8180,7 @@ async function reprintCashClose(cashId) {
             <div class="ticket" id="cashClosePrint">
                 <div class="ticket-header">
                     <h2>🥖 CORTE DE CAJA</h2>
-                    <p>POS EXPENDIO BB</p>
+                    <p>POS Expendio Matamoros</p>
                     <p>Corte #${c.id}</p>
                     <p>Apertura: ${new Date(c.open_date).toLocaleString('es-MX')}</p>
                     <p>${c.close_date ? 'Cierre: ' + new Date(c.close_date).toLocaleString('es-MX') : 'En curso'}</p>

@@ -14,9 +14,9 @@ $PYTHON_URL      = 'https://www.python.org/ftp/python/3.9.13/python-3.9.13-amd64
 $GIT_URL         = 'https://github.com/git-for-windows/git/releases/download/v2.46.2.windows.1/Git-2.46.2-64-bit.exe'
 $PYTHON_EXE      = Join-Path $env:TEMP 'python-3.9.13-amd64.exe'
 $GIT_EXE         = Join-Path $env:TEMP 'Git-2.46.2-64-bit.exe'
-$DEST            = Join-Path $PSScriptRoot 'pos-expendio-bb'
+$DEST            = Join-Path $PSScriptRoot 'pos-expendio-matamoros'
 $PYTHON_DIR      = Join-Path $env:ProgramFiles 'Python39\python.exe'
-$AUTO_TASK       = 'POS Expendio BB'
+$AUTO_TASK       = 'POS Expendio Matamoros'
 
 function Write-Step([string]$msg) {
     Write-Host ''
@@ -149,7 +149,7 @@ function Register-Autostart {
         $action  = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c ""' + $startBat + '""')
         $trigger = New-ScheduledTaskTrigger -AtLogOn
         $null = Register-ScheduledTask -TaskName $AUTO_TASK -Action $action -Trigger $trigger `
-            -Description 'POS Expendio BB - servidor principal' -Force
+            -Description 'POS Expendio Matamoros - servidor principal' -Force
         Write-Host 'Tarea registrada correctamente.'
     } catch {
         Write-Host ('No se pudo registrar la tarea: ' + $_.Exception.Message) -ForegroundColor Yellow

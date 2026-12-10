@@ -599,6 +599,288 @@ def sales_report():
         return jsonify({'error': str(e)}), 500
 
 
+
+def _parse_date_arg(value):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(str(value)[:10], '%Y-%m-%d').date()
+    except Exception:
+        return None
+
+
+def _prev_period(date_from, date_to):
+    dfrom = _parse_date_arg(date_from)
+    dto = _parse_date_arg(date_to)
+    if not dfrom or not dto or dto < dfrom:
+        return None, None
+    days = (dto - dfrom).days + 1
+    prev_end = dfrom.fromordinal(dfrom.toordinal() - 1)
+    prev_start = prev_end.fromordinal(prev_end.toordinal() - (days - 1))
+    return prev_start.strftime('%Y-%m-%d'), prev_end.strftime('%Y-%m-%d')
+
+
+def _product_stats_payload(db, date_from, date_to, category_id, limit):
+    where = " WHERE s.status = 'active'"
+    params = []
+    if date_from:
+        where += ' AND DATE(s.sale_date) >= ?'
+        params.append(date_from)
+    if date_to:
+        where += ' AND DATE(s.sale_date) <= ?'
+        params.append(date_to)
+
+    cat_where = ''
+    cat_params = []
+    category_name = None
+    if category_id:
+        cat_where = ' AND p.category_id = ?'
+        cat_params.append(category_id)
+        cat_row = db.fetch_one('SELECT id, name FROM categories WHERE id = ?', (category_id,))
+        if cat_row:
+            category_name = cat_row['name']
+
+    summary = db.fetch_one(f'''
+        SELECT COUNT(*) as sales,
+               COALESCE(AVG(t.total), 0) as avg_ticket,
+               COALESCE(MAX(t.total), 0) as max_ticket
+        FROM (
+            SELECT DISTINCT s.id, s.total
+            FROM sale_items si
+            JOIN sales s ON si.sale_id = s.id
+            JOIN products p ON si.product_id = p.id
+            {where}
+            {cat_where}
+            AND si.quantity > COALESCE(si.returned_quantity, 0)
+        ) t
+    ''', params + cat_params)
+
+    units_row = db.fetch_one(f'''
+        SELECT COALESCE(SUM(si.quantity - COALESCE(si.returned_quantity, 0)), 0) as units,
+               COALESCE(SUM((si.quantity - COALESCE(si.returned_quantity, 0)) * COALESCE(p.cost, 0)), 0) as cost,
+               COALESCE(SUM(CASE WHEN si.quantity > 0
+                   THEN si.total * ((si.quantity - COALESCE(si.returned_quantity, 0)) / si.quantity)
+                   ELSE 0 END), 0) as revenue
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        JOIN products p ON si.product_id = p.id
+        {where}
+        {cat_where}
+        AND si.quantity > COALESCE(si.returned_quantity, 0)
+    ''', params + cat_params)
+
+    total_revenue = float(units_row['revenue'] or 0)
+    total_cost = float(units_row['cost'] or 0)
+    total_units = float(units_row['units'] or 0)
+
+    def _rows(order_sql):
+        rows = db.fetch_all(f'''
+            SELECT p.id as product_id, p.name, p.barcode,
+                   COALESCE(c.name, 'Sin categoría') as category_name,
+                   p.category_id,
+                   SUM(si.quantity - COALESCE(si.returned_quantity, 0)) as quantity,
+                   SUM(CASE WHEN si.quantity > 0
+                       THEN si.total * ((si.quantity - COALESCE(si.returned_quantity, 0)) / si.quantity)
+                       ELSE 0 END) as revenue,
+                   SUM((si.quantity - COALESCE(si.returned_quantity, 0)) * COALESCE(p.cost, 0)) as cost
+            FROM sale_items si
+            JOIN sales s ON si.sale_id = s.id
+            JOIN products p ON si.product_id = p.id
+            LEFT JOIN categories c ON p.category_id = c.id
+            {where}
+            {cat_where}
+            AND si.quantity > COALESCE(si.returned_quantity, 0)
+            GROUP BY p.id
+            {order_sql}
+            LIMIT ?
+        ''', params + cat_params + [limit])
+        result = []
+        for r in rows:
+            d = dict(r)
+            d['quantity'] = round(float(d['quantity'] or 0), 2)
+            d['revenue'] = round(float(d['revenue'] or 0), 2)
+            d['cost'] = round(float(d['cost'] or 0), 2)
+            d['profit'] = round(d['revenue'] - d['cost'], 2)
+            d['margin_pct'] = round((d['profit'] / d['revenue'] * 100), 2) if d['revenue'] else 0
+            d['share_pct'] = round((d['revenue'] / total_revenue * 100), 2) if total_revenue else 0
+            result.append(d)
+        return result
+
+    top_by_units = _rows('ORDER BY quantity DESC, revenue DESC')
+    top_by_revenue = _rows('ORDER BY revenue DESC, quantity DESC')
+    top_by_profit = _rows('ORDER BY (SUM(CASE WHEN si.quantity > 0 THEN si.total * ((si.quantity - COALESCE(si.returned_quantity, 0)) / si.quantity) ELSE 0 END) - SUM((si.quantity - COALESCE(si.returned_quantity, 0)) * COALESCE(p.cost, 0))) DESC, revenue DESC')
+
+    by_category = [dict(r) for r in db.fetch_all(f'''
+        SELECT COALESCE(c.id, 0) as category_id,
+               COALESCE(c.name, 'Sin categoría') as category_name,
+               COUNT(DISTINCT s.id) as sales,
+               COALESCE(SUM(si.quantity - COALESCE(si.returned_quantity, 0)), 0) as units,
+               COALESCE(SUM(CASE WHEN si.quantity > 0
+                   THEN si.total * ((si.quantity - COALESCE(si.returned_quantity, 0)) / si.quantity)
+                   ELSE 0 END), 0) as revenue,
+               COALESCE(SUM((si.quantity - COALESCE(si.returned_quantity, 0)) * COALESCE(p.cost, 0)), 0) as cost
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        JOIN products p ON si.product_id = p.id
+        LEFT JOIN categories c ON p.category_id = c.id
+        {where}
+        {"" if not category_id else " AND p.category_id = ?"}
+        AND si.quantity > COALESCE(si.returned_quantity, 0)
+        GROUP BY COALESCE(c.id, 0), COALESCE(c.name, 'Sin categoría')
+        ORDER BY revenue DESC
+    ''', params + ([category_id] if category_id else []))]
+    for r in by_category:
+        r['units'] = round(float(r['units'] or 0), 2)
+        r['revenue'] = round(float(r['revenue'] or 0), 2)
+        r['cost'] = round(float(r['cost'] or 0), 2)
+        r['profit'] = round(r['revenue'] - r['cost'], 2)
+        r['share_pct'] = round((r['revenue'] / total_revenue * 100), 2) if total_revenue else 0
+
+    by_hour = [dict(r) for r in db.fetch_all(f'''
+        SELECT CAST(strftime('%H', s.sale_date) AS INTEGER) as hour,
+               COUNT(DISTINCT s.id) as sales,
+               COALESCE(SUM(si.quantity - COALESCE(si.returned_quantity, 0)), 0) as units,
+               COALESCE(SUM(CASE WHEN si.quantity > 0
+                   THEN si.total * ((si.quantity - COALESCE(si.returned_quantity, 0)) / si.quantity)
+                   ELSE 0 END), 0) as revenue
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        JOIN products p ON si.product_id = p.id
+        {where}
+        {cat_where}
+        AND si.quantity > COALESCE(si.returned_quantity, 0)
+        GROUP BY strftime('%H', s.sale_date)
+        ORDER BY hour ASC
+    ''', params + cat_params)]
+    for r in by_hour:
+        r['units'] = round(float(r['units'] or 0), 2)
+        r['revenue'] = round(float(r['revenue'] or 0), 2)
+
+    by_weekday = [dict(r) for r in db.fetch_all(f'''
+        SELECT CAST(strftime('%w', s.sale_date) AS INTEGER) as weekday,
+               COUNT(DISTINCT s.id) as sales,
+               COALESCE(SUM(si.quantity - COALESCE(si.returned_quantity, 0)), 0) as units,
+               COALESCE(SUM(CASE WHEN si.quantity > 0
+                   THEN si.total * ((si.quantity - COALESCE(si.returned_quantity, 0)) / si.quantity)
+                   ELSE 0 END), 0) as revenue
+        FROM sale_items si
+        JOIN sales s ON si.sale_id = s.id
+        JOIN products p ON si.product_id = p.id
+        {where}
+        {cat_where}
+        AND si.quantity > COALESCE(si.returned_quantity, 0)
+        GROUP BY strftime('%w', s.sale_date)
+        ORDER BY weekday ASC
+    ''', params + cat_params)]
+    weekday_names = {0: 'Domingo', 1: 'Lunes', 2: 'Martes', 3: 'Miércoles', 4: 'Jueves', 5: 'Viernes', 6: 'Sábado'}
+    for r in by_weekday:
+        r['name'] = weekday_names.get(int(r['weekday']), str(r['weekday']))
+        r['units'] = round(float(r['units'] or 0), 2)
+        r['revenue'] = round(float(r['revenue'] or 0), 2)
+
+    slow_movers = [dict(r) for r in db.fetch_all(f'''
+        SELECT p.id as product_id, p.name, p.barcode,
+               COALESCE(c.name, 'Sin categoría') as category_name,
+               COALESCE(SUM(l.current_quantity), 0) + COALESCE(p.stock, 0) as stock
+        FROM products p
+        LEFT JOIN categories c ON p.category_id = c.id
+        LEFT JOIN lots l ON p.id = l.product_id AND l.current_quantity > 0
+        WHERE p.active = 1
+        {"" if not category_id else " AND p.category_id = ?"}
+        AND NOT EXISTS (
+            SELECT 1
+            FROM sale_items si2
+            JOIN sales s2 ON si2.sale_id = s2.id
+            WHERE si2.product_id = p.id
+              AND s2.status = 'active'
+              AND (si2.quantity - COALESCE(si2.returned_quantity, 0)) > 0
+              {"" if not date_from else " AND DATE(s2.sale_date) >= ?"}
+              {"" if not date_to else " AND DATE(s2.sale_date) <= ?"}
+        )
+        GROUP BY p.id
+        ORDER BY stock DESC, p.name ASC
+        LIMIT ?
+    ''', ([category_id] if category_id else []) + ([date_from] if date_from else []) + ([date_to] if date_to else []) + [max(limit, 20)])]
+    for r in slow_movers:
+        r['stock'] = round(float(r['stock'] or 0), 2)
+
+    return {
+        'filters': {
+            'date_from': date_from,
+            'date_to': date_to,
+            'category_id': category_id,
+            'category_name': category_name,
+        },
+        'summary': {
+            'sales': int(summary['sales'] or 0) if summary else 0,
+            'units': round(total_units, 2),
+            'revenue': round(total_revenue, 2),
+            'cost': round(total_cost, 2),
+            'profit': round(total_revenue - total_cost, 2),
+            'avg_ticket': round(float(summary['avg_ticket'] or 0), 2) if summary else 0,
+            'max_ticket': round(float(summary['max_ticket'] or 0), 2) if summary else 0,
+            'margin_pct': round(((total_revenue - total_cost) / total_revenue * 100), 2) if total_revenue else 0,
+        },
+        'best_by_units': top_by_units[0] if top_by_units else None,
+        'best_by_revenue': top_by_revenue[0] if top_by_revenue else None,
+        'best_by_profit': top_by_profit[0] if top_by_profit else None,
+        'top_by_units': top_by_units,
+        'top_by_revenue': top_by_revenue,
+        'top_by_profit': top_by_profit,
+        'by_category': by_category,
+        'by_hour': by_hour,
+        'by_weekday': by_weekday,
+        'slow_movers': slow_movers,
+    }
+
+
+@reports_bp.route('/product-stats', methods=['GET'])
+@jwt_required()
+def product_stats():
+    if not is_admin():
+        return jsonify({'error': 'No autorizado'}), 403
+    try:
+        db = Database(get_db_path())
+        date_from = request.args.get('date_from')
+        date_to = request.args.get('date_to')
+        category_id = request.args.get('category_id')
+        limit = request.args.get('limit', 10)
+        try:
+            limit = max(1, min(int(limit), 100))
+        except Exception:
+            limit = 10
+        try:
+            category_id = int(category_id) if category_id not in (None, '', 'all', '0') else None
+        except Exception:
+            category_id = None
+
+        payload = _product_stats_payload(db, date_from, date_to, category_id, limit)
+
+        prev_from, prev_to = _prev_period(date_from, date_to)
+        comparison = None
+        if prev_from and prev_to:
+            prev = _product_stats_payload(db, prev_from, prev_to, category_id, limit)
+            cur_s = payload['summary']
+            prev_s = prev['summary']
+            def _delta(cur, prevv):
+                diff = round(cur - prevv, 2)
+                pct = round(((cur - prevv) / prevv * 100), 2) if prevv else None
+                return {'current': cur, 'previous': prevv, 'diff': diff, 'pct': pct}
+            comparison = {
+                'previous_period': {'date_from': prev_from, 'date_to': prev_to},
+                'deltas': {
+                    'sales': _delta(cur_s['sales'], prev_s['sales']),
+                    'units': _delta(cur_s['units'], prev_s['units']),
+                    'revenue': _delta(cur_s['revenue'], prev_s['revenue']),
+                    'profit': _delta(cur_s['profit'], prev_s['profit']),
+                    'avg_ticket': _delta(cur_s['avg_ticket'], prev_s['avg_ticket']),
+                }
+            }
+        payload['comparison'] = comparison
+        return jsonify(payload), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 @reports_bp.route('/inventory-cut', methods=['GET'])
 @jwt_required()
 def inventory_cut():

@@ -1,6 +1,6 @@
 @echo off
 REM ===========================================================
-REM  POS EXPENDIO BB - Instalacion para Windows 8.1/10/11
+REM  POS Expendio Matamoros - Instalacion para Windows 8.1/10/11
 REM  Crea el entorno virtual, instala dependencias y registra
 REM  el arranque automatico del servidor al iniciar sesion.
 REM  Ejecutar como Administrador (clic derecho > Ejecutar como
@@ -10,7 +10,7 @@ setlocal
 cd /d "%~dp0"
 echo.
 echo ==========================================
-echo  POS EXPENDIO BB - Instalacion del servidor
+echo  POS Expendio Matamoros - Instalacion del servidor
 echo ==========================================
 echo.
 
@@ -37,12 +37,12 @@ if errorlevel 1 (
 )
 
 echo [3/4] Registrando arranque automatico al iniciar sesion...
-schtasks /Create /TN "POS Expendio BB" /TR "\"%~dp0start_pos.bat\"" /SC ONLOGON /RL LIMITED /F
+schtasks /Create /TN "POS Expendio Matamoros" /TR "\"%~dp0start_pos.bat\"" /SC ONLOGON /RL LIMITED /F
 if errorlevel 1 (
     echo  ADVERTENCIA: no se pudo registrar la tarea. Ejecuta este archivo
     echo  como Administrador, o inicia el servidor manualmente con start_pos.bat
 ) else (
-    echo       Tarea registrada: "POS Expendio BB" (se inicia al iniciar sesion).
+    echo       Tarea registrada: "POS Expendio Matamoros" (se inicia al iniciar sesion).
 )
 
 echo [4/4] Verificando instalacion...

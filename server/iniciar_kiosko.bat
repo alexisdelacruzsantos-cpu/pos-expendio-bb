@@ -1,6 +1,6 @@
 @echo off
 REM =====================================================
-REM  POS EXPENDIO BB - Arranque automatico en modo kiosko
+REM  POS Expendio Matamoros - Arranque automatico en modo kiosko
 REM  Sin consola. Pensado para la tarea programada ONLOGON.
 REM  Abre Firefox con -kiosk: pantalla completa que ESC y
 REM  F11 NO pueden quitar (solo Alt+F4 cierra la ventana).

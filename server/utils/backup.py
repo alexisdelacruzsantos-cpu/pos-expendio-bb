@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-POS EXPENDIO BB - Utilidad de Respaldo
+POS Expendio Matamoros - Utilidad de Respaldo
 Genera respaldos de la base de datos
 """
 

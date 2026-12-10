@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-POS EXPENDIO BB - Servidor Principal
+POS Expendio Matamoros - Servidor Principal
 Sistema de Punto de Venta para Expendio de Pan Bimbo y Productos Barcel
 """
 
@@ -283,7 +283,7 @@ def internal_error(e):
 
 if __name__ == '__main__':
     print("=" * 50)
-    print("POS EXPENDIO BB - Servidor Principal")
+    print("POS Expendio Matamoros - Servidor Principal")
     print("=" * 50)
     print(f"Base de datos: {app.config['DB_PATH']}")
     print(f"URL: http://localhost:{os.environ.get('PORT', '5000')}")

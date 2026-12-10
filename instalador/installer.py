@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-Instalador grafico del POS EXPENDIO BB (Windows 8.1 / 10 x64, 100% offline).
+Instalador grafico del POS Expendio Matamoros (Windows 8.1 / 10 x64, 100% offline).
 
 Secuencia reproducida desde NOTAS_DESPLIEGUE.md (despliegue validado en VM):
   1. VC++ Redistributable (UCRT) si falta api-ms-win-crt-*
   2. Python 3.9.13 si no hay un 3.9 compatible instalado
-  3. Extrae el repositorio (pos-expendio-bb.zip) en C:\\POS\\pos-expendio-bb
+  3. Extrae el repositorio (pos-expendio-matamoros.zip) en C:\\POS\\pos-expendio-matamoros
   4. Crea venv e instala dependencias OFFLINE desde wheels/
   5. Firefox 115 ESR (navegador moderno; IE11 no soporta el login)
   6. Auto-logon opcional (HKLM Winlogon)
-  7. Tarea ONLOGON "POS Expendio BB" -> iniciar_silencioso.bat
+  7. Tarea ONLOGON "POS Expendio Matamoros" -> iniciar_silencioso.bat
   8. Verificacion: arranca el servidor, health + login -> 200
 
 Compilar a un unico .exe con PyInstaller (ver build_exe.bat):
@@ -31,9 +31,9 @@ import urllib.request
 import zipfile
 from tkinter import messagebox, ttk
 
-APP_TITLE = "Instalador POS EXPENDIO BB"
-DEFAULT_DEST = r"C:\POS\pos-expendio-bb"
-TASK_NAME = "POS Expendio BB"
+APP_TITLE = "Instalador POS Expendio Matamoros"
+DEFAULT_DEST = r"C:\POS\pos-expendio-matamoros"
+TASK_NAME = "POS Expendio Matamoros"
 URL_ITEM = "http://127.0.0.1:5000"
 
 if getattr(sys, "frozen", False):
@@ -159,7 +159,7 @@ class Installer:
         self.logon_domain = domain
         self.logon_pwd = pwd
         self.use_firefox = use_firefox
-        # El zip trae raiz "pos-expendio-bb/"; se extrae sin el prefijo,
+        # El zip trae raiz "pos-expendio-matamoros/"; se extrae sin el prefijo,
         # por lo que el proyecto queda directamente en dest.
         self.project = dest
 
@@ -202,17 +202,17 @@ class Installer:
 
     # --- 3. Repositorio -----------------------------------------------------
     def step_repo(self):
-        z = asset("pos-expendio-bb.zip")
+        z = asset("pos-expendio-matamoros.zip")
         if not os.path.exists(z):
-            return False, "No se encontro pos-expendio-bb.zip en assets."
+            return False, "No se encontro pos-expendio-matamoros.zip en assets."
         os.makedirs(self.dest, exist_ok=True)
         marker = os.path.join(self.project, "server", "app.py")
         if os.path.exists(marker):
             return True, "Repositorio ya presente en {}.".format(self.project)
         try:
-            # Extrae quitando la raiz "pos-expendio-bb/" del zip para que
+            # Extrae quitando la raiz "pos-expendio-matamoros/" del zip para que
             # quede directamente en self.project (evita doble anidamiento).
-            prefix = "pos-expendio-bb/"
+            prefix = "pos-expendio-matamoros/"
             with zipfile.ZipFile(z) as zf:
                 for info in zf.infolist():
                     name = info.filename
@@ -522,7 +522,7 @@ class App:
                 APP_TITLE,
                 "La carpeta destino no debe contener espacios "
                 "(se usa en start_pos.bat y la tarea ONLOGON).\n"
-                "Usa por ejemplo: C:\\POS\\pos-expendio-bb",
+                "Usa por ejemplo: C:\\POS\\pos-expendio-matamoros",
             )
             return
         if self.var_autologon.get() and not self.var_user.get().strip():

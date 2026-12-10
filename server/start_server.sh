@@ -1,5 +1,5 @@
 #!/bin/bash
-# POS EXPENDIO BB - Servidor (Linux)
+# POS Expendio Matamoros - Servidor (Linux)
 # Portable: funciona sin importar donde este clonado el proyecto.
 # Uso: bash server/start_server.sh   (o ./server/start_server.sh)
 cd "$(dirname "$0")/.."

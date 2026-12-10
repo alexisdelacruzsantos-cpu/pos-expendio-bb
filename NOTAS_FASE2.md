@@ -1,4 +1,4 @@
-# Notas de Desarrollo - POS EXPENDIO BB
+# Notas de Desarrollo - POS Expendio Matamoros
 
 ## Fase 2: Catálogo + Categorías + Promociones
 
