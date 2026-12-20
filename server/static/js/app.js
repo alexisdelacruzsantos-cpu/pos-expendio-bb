@@ -543,6 +543,17 @@ let activeShift = null;
 let shiftGateInFlight = false;
 let shiftGateBlocking = false;
 
+// Acceso remoto/online (ej. PythonAnywhere): no debe interferir con el turno
+// de la PC de la tienda, así que no se pide confirmar/cerrar turno ajeno.
+function isRemoteAccess() {
+    const h = (window.location.hostname || '').toLowerCase();
+    if (!h) return false;
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0') return false;
+    if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(h)) return false;
+    if (h.endsWith('.local')) return false;
+    return true;
+}
+
 async function refreshActiveShift() {
     try {
         const data = await apiCall('/cash/active');
@@ -577,6 +588,11 @@ function updateShiftChip() {
 
 function forceShiftLogin(reason = 'No hay turno de caja activo. Inicia sesión de nuevo para abrir uno.') {
     closeShiftGate({silent:true});
+    // En acceso remoto no se expulsa la sesión por turno de la tienda.
+    if (isRemoteAccess()) {
+        showToast('Acceso remoto: turno de tienda cerrado (sesión remota no interrumpida).', 'warning');
+        return;
+    }
     showToast(reason, 'error');
     localStorage.removeItem('pos_token');
     localStorage.removeItem('pos_user');
@@ -594,6 +610,11 @@ async function blockUntilShiftOpen(reason = 'Necesitas abrir un turno de caja pa
         }
         return;
     }
+    // En acceso remoto no se bloquea por turno de la tienda.
+    if (isRemoteAccess()) {
+        showToast('Acceso remoto: no se exige turno de la tienda.', 'warning');
+        return;
+    }
     showOpenShiftModal({ source: 'login' });
     showToast(reason, 'warning');
 }
@@ -608,6 +629,8 @@ setInterval(async () => {
         const prev = activeShift?.register?.id;
         if (!data) {
             if (prev) {
+                // Remoto: no expulsar; la tienda local sí mantiene su seguridad.
+                if (isRemoteAccess()) { activeShift = null; updateShiftChip(); return; }
                 forceShiftLogin('El turno de caja fue cerrado. Inicia sesión de nuevo para abrir uno.');
             }
         } else if (data.has_active) {
@@ -623,6 +646,7 @@ setInterval(async () => {
                 updateCashStatus({ has_open: false });
             }
             if (prev) {
+                if (isRemoteAccess()) return; // no bloquear sesión remota
                 // El turno se cerró en otra vista/instancia: bloquear hasta reabrir.
                 blockUntilShiftOpen('El turno de caja fue cerrado. Debes abrir un turno para continuar.');
             }
@@ -1958,6 +1982,13 @@ async function bootShiftGate() {
     if (shiftGateInFlight) return;
     shiftGateInFlight = true;
     try {
+        // En acceso online/remoto no se bloquea ni se pide confirmar/cerrar el
+        // turno de la tienda (evita conflicto PC cajero vs admin remoto).
+        if (isRemoteAccess()) {
+            await refreshActiveShift().catch(() => null);
+            return;
+        }
+
         // First check for overdue shifts (turnos abiertos del día anterior)
         const overdue = await apiCall('/cash/overdue-shifts').catch(() => null);
         if (overdue?.has_yesterday_open) {
@@ -7069,6 +7100,10 @@ async function confirmPayment() {
     }
     if (!activeShift) {
         closePaymentModal();
+        if (isRemoteAccess()) {
+            showToast('Acceso remoto: no se puede cobrar sin un turno abierto en la tienda.', 'warning');
+            return;
+        }
         forceShiftLogin('No puedes vender sin un turno de caja abierto. Inicia sesión de nuevo para abrir uno.');
         return;
     }
