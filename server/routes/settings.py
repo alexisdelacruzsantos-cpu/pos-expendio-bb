@@ -391,6 +391,7 @@ def save_sync_settings():
         host = data.get('sync_host')
         token = data.get('sync_token')
         interval = data.get('sync_interval')
+        mode = data.get('sync_mode')
 
         if host is not None:
             host = str(host).strip()
@@ -419,6 +420,12 @@ def save_sync_settings():
             if interval is not None:
                 db.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
                            ('sync_interval', str(interval)))
+            if mode is not None:
+                m = str(mode).strip().lower()
+                if m not in ('push', 'pull_catalog'):
+                    m = 'pull_catalog'
+                db.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+                           ('sync_mode', m))
 
         from utils.sync_push import _get_settings
         return jsonify(_get_settings()), 200

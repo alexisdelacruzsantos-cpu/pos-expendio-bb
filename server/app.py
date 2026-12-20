@@ -146,8 +146,18 @@ def _block_sensitive_paths():
 _READONLY_FRONT = (
     '/api/sync/ping',
     '/api/sync/db',
+    '/api/sync/catalog',
     '/api/auth/login',
     '/api/auth/validate',
+    '/api/auth/admin-unlock',
+)
+
+# En host (POS_READONLY) se permite editar SOLO catálogo (productos/categorías/promos).
+# Ventas, caja, devoluciones, ajustes de inventario, usuarios, etc. siguen bloqueados.
+_READONLY_CATALOG_PREFIXES = (
+    '/api/products',
+    '/api/promotions',
+    '/api/settings/categories',
 )
 
 
@@ -158,6 +168,9 @@ def _readonly_enforce():
     if request.method in ('GET', 'OPTIONS'):
         return None
     if request.path in _READONLY_FRONT:
+        return None
+    # Permitir escritura de catálogo en host (no ventas/caja/usuarios).
+    if any(request.path == p or request.path.startswith(p + '/') for p in _READONLY_CATALOG_PREFIXES):
         return None
     return jsonify({"error": "El host es de solo lectura. Los cambios se hacen en la tienda."}), 403
 
@@ -179,12 +192,16 @@ def serve_static(path):
 def catch_all(path):
     if _is_sensitive_static(path):
         return jsonify({"error": "Archivo no disponible"}), 403
-    # En el HOST solo se expone la app móvil (/movil/); el SPA del POS no.
+    # En el HOST se expone la app móvil (/movil/) y también el dashboard/login (admin catálogo).
     if POS_HOST:
         stripped = path.lstrip('/')
         if stripped == 'movil':
             return redirect('/movil/')
-        if not stripped.startswith('movil/'):
+        if stripped == 'dashboard':
+            return render_template('dashboard.html')
+        if stripped == 'login':
+            return render_template('index.html')
+        if not stripped.startswith('movil/') and stripped not in ('dashboard', 'login'):
             return redirect("/movil/")
     if '.' not in path:
         return render_template('dashboard.html')
@@ -261,12 +278,16 @@ def index():
     return render_template('index.html')
 
 
+@app.route('/login')
+def login_page():
+    # Login explícito (usado por acceso remoto/host; no redirige a /movil/).
+    return render_template('index.html')
+
+
 # Ruta del dashboard
 @app.route('/dashboard')
 def dashboard():
-    # En el HOST no se expone el POS web, solo la app móvil en /movil/.
-    if POS_HOST:
-        return redirect("/movil/")
+    # En host se permite el dashboard (protegido por login) para administrar catálogo.
     return render_template('dashboard.html')
 
 
@@ -302,13 +323,16 @@ if __name__ == '__main__':
     # Respaldo automático al arrancar (diferido 5 min para no colgar la apertura) y luego cada 24h
     threading.Timer(5 * 60, _autobackup).start()
 
-    # Sincronización hacia el host espejo (Fase 7). Solo en la tienda: el host
-    # no debe subirse nada a sí mismo.
-    try:
-        from utils.sync_push import start_sync_thread
-        start_sync_thread()
-    except Exception as e:
-        print(f"Sync thread error: {e}")
+    # Sincronización (Fase 7): en la tienda jala catálogo desde el host (o push legacy).
+    # En el host (POS_READONLY/POS_HOST) NO se arranca: el host es la fuente de catálogo.
+    if not POS_READONLY and not POS_HOST:
+        try:
+            from utils.sync_push import start_sync_thread
+            start_sync_thread()
+        except Exception as e:
+            print(f"Sync thread error: {e}")
+    else:
+        print("Modo host: sync thread desactivado (este equipo es la fuente).")
 
     port = int(os.environ.get('PORT', '5000'))
     host = os.environ.get('HOST', '0.0.0.0')

@@ -2,10 +2,12 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 import sys
 import os
+import json
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from config import get_db_path
 from utils.database import Database
 from utils.permissions import require_permission
+from utils.movements import log_movement, current_user_id as _current_user_id
 
 promotions_bp = Blueprint('promotions', __name__)
 
@@ -85,6 +87,15 @@ def create_promotion():
             db.execute('''
                 INSERT INTO promotion_categories (promotion_id, category_id) VALUES (?, ?)
             ''', (promotion_id, category_id))
+
+        try:
+            log_movement(db, product_id=None, movement_type='promotion_created', quantity=0,
+                         notes=f'Promoción creada: {name} ({promo_type})')
+            db.execute('''INSERT INTO change_log (table_name, record_id, action, data, source, device_id, user_id)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                       ('promotions', promotion_id, 'create', json.dumps({'name': name, 'type': promo_type}, ensure_ascii=False), 'pos', 'server', _current_user_id()))
+        except Exception:
+            pass
         
         return jsonify({
             'message': 'Promoción creada exitosamente',
@@ -142,7 +153,18 @@ def update_promotion(promo_id):
             db.execute('''
                 INSERT INTO promotion_categories (promotion_id, category_id) VALUES (?, ?)
             ''', (promotion_id, category_id))
-        
+
+        try:
+            name = data.get('name')
+            ptype = data.get('type')
+            log_movement(db, product_id=None, movement_type='promotion_updated', quantity=0,
+                         notes=f'Promoción actualizada: {name} ({ptype})')
+            db.execute('''INSERT INTO change_log (table_name, record_id, action, data, source, device_id, user_id)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                       ('promotions', promo_id, 'update', json.dumps({'name': name, 'type': ptype}, ensure_ascii=False), 'pos', 'server', _current_user_id()))
+        except Exception:
+            pass
+
         return jsonify({'message': 'Promoción actualizada exitosamente'}), 200
     
     except Exception as e:
@@ -154,7 +176,18 @@ def update_promotion(promo_id):
 def delete_promotion(promo_id):
     try:
         db = Database(get_db_path())
+        old = db.fetch_one('SELECT name, type FROM promotions WHERE id = ?', (promo_id,))
         db.execute('UPDATE promotions SET active = 0 WHERE id = ?', (promo_id,))
+        try:
+            name = (old['name'] if old else '') or f'#{promo_id}'
+            ptype = (old['type'] if old else '') or ''
+            log_movement(db, product_id=None, movement_type='promotion_deleted', quantity=0,
+                         notes=f'Promoción eliminada: {name} ({ptype})')
+            db.execute('''INSERT INTO change_log (table_name, record_id, action, data, source, device_id, user_id)
+                          VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                       ('promotions', promo_id, 'delete', json.dumps({'name': name, 'type': ptype}, ensure_ascii=False), 'pos', 'server', _current_user_id()))
+        except Exception:
+            pass
         return jsonify({'message': 'Promoción eliminada exitosamente'}), 200
     
     except Exception as e:

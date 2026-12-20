@@ -487,7 +487,7 @@ function checkAuth() {
     const permsStr = localStorage.getItem('pos_permissions');
 
     if (!token || !userStr) {
-        window.location.href = '/';
+        window.location.href = isRemoteAccess() ? '/login' : '/';
         return;
     }
 
@@ -598,7 +598,7 @@ function forceShiftLogin(reason = 'No hay turno de caja activo. Inicia sesión d
     localStorage.removeItem('pos_user');
     localStorage.removeItem('pos_permissions');
     localStorage.removeItem('pos_admin_token');
-    window.location.href = '/';
+    window.location.href = isRemoteAccess() ? '/login' : '/';
 }
 
 async function blockUntilShiftOpen(reason = 'Necesitas abrir un turno de caja para operar') {
@@ -1841,7 +1841,7 @@ async function logout() {
     localStorage.removeItem('pos_permissions');
     localStorage.removeItem('pos_admin_token');
     shiftGateBlocking = false;
-    window.location.href = '/';
+    window.location.href = isRemoteAccess() ? '/login' : '/';
 }
 
 function getAuthHeaders() {
@@ -2079,7 +2079,7 @@ function handleCloseSession() {
     localStorage.removeItem('pos_admin_token');
     shiftGateBlocking = false;
     showToast('Sesión cerrada. Redirigiendo al login...', 'info');
-    window.location.href = '/';
+    window.location.href = isRemoteAccess() ? '/login' : '/';
 }
 
 // Products - nueva tabla
@@ -4338,7 +4338,10 @@ function getMovementMeta(t) {
         'price_changed':  { label: 'Precio',         color: '#3b82f6', sign: '$', stock: false },
         'product_deleted':{ label: 'Eliminado',      color: '#d71920', sign: '✕', stock: false },
         'lot_updated':    { label: 'Lote mod.',      color: '#f59e0b', sign: '~', stock: false },
-        'lot_deleted':    { label: 'Lote elim.',     color: '#d71920', sign: '✕', stock: false }
+        'lot_deleted':    { label: 'Lote elim.',     color: '#d71920', sign: '✕', stock: false },
+        'promotion_created':{ label: 'Promo creada',   color: '#10b981', sign: '★', stock: false },
+        'promotion_updated':{ label: 'Promo editada',  color: '#f59e0b', sign: '★', stock: false },
+        'promotion_deleted':{ label: 'Promo eliminada',color: '#d71920', sign: '★', stock: false }
     };
     return map[t] || { label: t, color: '#6b7280', sign: '', stock: true, add: true };
 }
@@ -4368,7 +4371,7 @@ function computeMovementTotals(movements) {
             const cur = getProductBaseStock(pid);
             running[pid] = isFinite(cur) ? cur : 0;
         }
-        if (!meta.stock) {
+        if (!meta.stock || !pid) {
             info[m.id] = { before: null, after: null, stock: false };
             continue;
         }
@@ -8950,7 +8953,8 @@ async function loadSyncSettings() {
     if (!content) return;
     let s = {
         sync_enabled: '0', sync_host: '', sync_token: '',
-        sync_interval: '300', sync_last_ok: '', sync_last_attempt: '',
+        sync_interval: '300', sync_mode: 'pull_catalog',
+        sync_last_ok: '', sync_last_attempt: '',
         sync_last_error: '', sync_last_msg: ''
     };
     try {
@@ -8981,8 +8985,16 @@ async function loadSyncSettings() {
                 <input type="password" id="syncToken" value="${escapeHtml(s.sync_token || '')}" autocomplete="new-password">
             </div>
             <div class="settings-field">
-                <label>Intervalo de subida (segundos, mínimo 60)</label>
+                <label>Intervalo (segundos, mínimo 60)</label>
                 <input type="number" id="syncInterval" min="60" step="30" value="${escapeHtml(String(s.sync_interval || '300'))}">
+            </div>
+            <div class="settings-field">
+                <label>Modo de sincronización</label>
+                <select id="syncMode">
+                    <option value="pull_catalog" ${String(s.sync_mode||'pull_catalog')==='pull_catalog'?'selected':''}>Jalar catálogo desde host (RECOMENDADO: host manda productos/precios/promos)</option>
+                    <option value="push" ${String(s.sync_mode)==='push'?'selected':''}>Subir BD completa al host (legacy: la tienda sobreescribe el host)</option>
+                </select>
+                <p class="maintenance-note" style="margin-top:6px">Para que los cambios que hagas en el host se apliquen en la tienda automáticamente, usa <strong>Jalar catálogo desde host</strong>. Así NO se tocan ventas, turnos, caja, usuarios ni estadísticas.</p>
             </div>
             <div class="settings-actions">
                 <button class="btn btn-primary maintenance-btn" onclick="saveSyncSettings()">💾 Guardar configuración</button>
@@ -9003,6 +9015,7 @@ async function saveSyncSettings() {
     const host = (document.getElementById('syncHost')?.value || '').trim();
     const token = (document.getElementById('syncToken')?.value || '').trim();
     const interval = Number(document.getElementById('syncInterval')?.value || 300);
+    const mode = (document.getElementById('syncMode')?.value || 'pull_catalog');
     const enabledInput = document.getElementById('syncEnabled');
     const enabled = enabledInput ? enabledInput.checked : false;
 
@@ -9018,6 +9031,7 @@ async function saveSyncSettings() {
             sync_host: host,
             sync_token: token,
             sync_interval: interval,
+            sync_mode: mode,
             sync_enabled: enabled
         });
         if (result) result.innerHTML = '<p class="update-note">✅ Configuración guardada.</p>';

@@ -17,6 +17,7 @@ El thread daemon se arranca solo en la TIENDA (no en el host).
 
 import gzip
 import hashlib
+import json
 import os
 import sqlite3
 import sys
@@ -36,6 +37,9 @@ SYNC_DEFAULTS = {
     'sync_host': '',
     'sync_token': '',
     'sync_interval': '300',
+    # 'pull_catalog' = tienda JALA catálogo (productos/categorías/promos) desde host (RECOMENDADO).
+    # 'push' = legacy: tienda sube BD completa al host (sobrescribe host).
+    'sync_mode': 'pull_catalog',
 }
 
 _SIG_PATH = os.path.join(
@@ -152,6 +156,143 @@ def _settings_summary(settings, ok, msg):
     _write_status(ok, msg)
 
 
+def _apply_catalog_payload(db, payload):
+    """Aplica catálogo del host a la BD local SIN tocar ventas/caja/usuarios/stats.
+    Actualiza: categories, products (sin pisar stock local), promotions y sus relaciones.
+    """
+    data = (payload or {}).get('data') or {}
+    cats = data.get('categories') or []
+    prods = data.get('products') or []
+    promos = data.get('promotions') or []
+    promo_products = data.get('promotion_products') or []
+    promo_categories = data.get('promotion_categories') or []
+
+    def cols(table):
+        return [r['name'] for r in db.fetch_all(f"PRAGMA table_info({table})")]
+
+    def upsert(table, row, allowed, key='id'):
+        keys = [k for k in allowed if k in row and k != key]
+        if key not in row or not keys:
+            return
+        # ensure row exists? use INSERT OR REPLACE but keep unspecified cols by building manually
+        existing = db.fetch_one(f"SELECT {key} FROM {table} WHERE {key} = ?", (row[key],))
+        if existing:
+            sets = ', '.join([f"{k} = ?" for k in keys])
+            params = [row.get(k) for k in keys] + [row[key]]
+            db.execute(f"UPDATE {table} SET {sets} WHERE {key} = ?", params)
+        else:
+            insert_cols = [key] + keys
+            placeholders = ','.join(['?'] * len(insert_cols))
+            params = [row.get(c) for c in insert_cols]
+            db.execute(f"INSERT INTO {table} ({','.join(insert_cols)}) VALUES ({placeholders})", params)
+
+    with db.write():
+        # categories
+        cat_ids = []
+        for r in cats:
+            upsert('categories', r, ['id','name','color','sort_order','active','created_at'])
+            if r.get('id') is not None: cat_ids.append(r['id'])
+        if cat_ids:
+            placeholders = ','.join(['?']*len(cat_ids))
+            db.execute(f"UPDATE categories SET active = 0 WHERE id NOT IN ({placeholders})", cat_ids)
+
+        # products: NO tocar stock (lo maneja la tienda por ventas/ajustes)
+        prod_ids = []
+        for r in prods:
+            upsert('products', r, ['id','barcode','name','category_id','price','cost','active','created_at','updated_at'])
+            if r.get('id') is not None: prod_ids.append(r['id'])
+        if prod_ids:
+            placeholders = ','.join(['?']*len(prod_ids))
+            db.execute(f"UPDATE products SET active = 0 WHERE id NOT IN ({placeholders})", prod_ids)
+
+        # promotions (solo desactivar faltantes si el host mandó la lista explícita)
+        promo_ids = []
+        for r in promos:
+            upsert('promotions', r, ['id','name','type','buy_quantity','pay_quantity','fixed_price','discount_percent','discount_amount','start_date','end_date','active','created_at'])
+            if r.get('id') is not None: promo_ids.append(r['id'])
+        if promos is not None:
+            if promo_ids:
+                placeholders = ','.join(['?']*len(promo_ids))
+                db.execute(f"UPDATE promotions SET active = 0 WHERE id NOT IN ({placeholders})", promo_ids)
+            elif isinstance(promos, list) and len(promos) == 0:
+                # host explícitamente sin promociones
+                db.execute("UPDATE promotions SET active = 0")
+
+        # relation tables: replace contents to mirror host exactly
+        db.execute('DELETE FROM promotion_products')
+        for r in promo_products:
+            if r.get('promotion_id') is None or r.get('product_id') is None:
+                continue
+            if r.get('id') is not None:
+                db.execute('INSERT OR IGNORE INTO promotion_products (id, promotion_id, product_id) VALUES (?, ?, ?)',
+                           (r.get('id'), r.get('promotion_id'), r.get('product_id')))
+            else:
+                db.execute('INSERT OR IGNORE INTO promotion_products (promotion_id, product_id) VALUES (?, ?)',
+                           (r.get('promotion_id'), r.get('product_id')))
+        db.execute('DELETE FROM promotion_categories')
+        for r in promo_categories:
+            if r.get('promotion_id') is None or r.get('category_id') is None:
+                continue
+            if r.get('id') is not None:
+                db.execute('INSERT OR IGNORE INTO promotion_categories (id, promotion_id, category_id) VALUES (?, ?, ?)',
+                           (r.get('id'), r.get('promotion_id'), r.get('category_id')))
+            else:
+                db.execute('INSERT OR IGNORE INTO promotion_categories (promotion_id, category_id) VALUES (?, ?)',
+                           (r.get('promotion_id'), r.get('category_id')))
+
+    return {
+        'categories': len(cats), 'products': len(prods), 'promotions': len(promos)
+    }
+
+
+def _pull_catalog(s, db, host, token, force=False):
+    # Jala catálogo desde el host y lo aplica localmente (seguro: no toca ventas/usuarios/caja).
+    sig_path = _SIG_PATH + '.catalog'
+    try:
+        # despertar host
+        try:
+            requests.get(host.rstrip('/') + '/api/sync/ping', timeout=20)
+        except requests.exceptions.RequestException:
+            pass
+        resp = requests.get(host.rstrip('/') + '/api/sync/catalog',
+                            headers={'Authorization': 'Bearer ' + token}, timeout=60)
+        if resp.status_code != 200:
+            msg = 'El host respondió HTTP %s al pedir catálogo: %s' % (resp.status_code, resp.text[:200])
+            _settings_summary(s, False, msg)
+            return False, msg
+        payload = resp.json()
+        if not payload.get('ok'):
+            msg = 'Respuesta de catálogo inválida'
+            _settings_summary(s, False, msg)
+            return False, msg
+        version = payload.get('catalog_version') or hashlib.sha256(json.dumps(payload.get('data'), sort_keys=True, default=str).encode()).hexdigest()
+        last = ''
+        try:
+            with open(sig_path, 'r') as f: last = (f.read() or '').strip()
+        except Exception:
+            pass
+        if version == last and not force:
+            msg = 'Catálogo sin cambios'
+            _settings_summary(s, True, msg)
+            return True, msg
+        counts = _apply_catalog_payload(db, payload)
+        try:
+            with open(sig_path, 'w') as f: f.write(version)
+        except Exception:
+            pass
+        msg = 'Catálogo actualizado desde host (productos {products}, categorías {categories}, promos {promotions})'.format(**counts)
+        _settings_summary(s, True, msg)
+        return True, msg
+    except requests.exceptions.RequestException as e:
+        msg = 'Fallo de conexión con el host: %s' % e
+        _settings_summary(s, False, msg)
+        return False, msg
+    except Exception as e:
+        msg = 'Error al jalar catálogo: %s' % e
+        _settings_summary(s, False, msg)
+        return False, msg
+
+
 def run_sync(force=False):
     """Ejecuta una sincronización. Devuelve (ok, mensaje).
 
@@ -162,6 +303,7 @@ def run_sync(force=False):
     enabled = str(s.get('sync_enabled', '0')).strip() in ('1', 'true', 'yes', 'on')
     host = (s.get('sync_host') or '').strip()
     token = (s.get('sync_token') or '').strip()
+    mode = (s.get('sync_mode') or 'pull_catalog').strip().lower()
 
     if not enabled:
         return False, 'Sincronización desactivada'
@@ -169,6 +311,13 @@ def run_sync(force=False):
         return False, 'Configura la URL del host y el token'
     if not host.lower().startswith('http'):
         return False, 'El host debe comenzar con http(s)://'
+
+    # Modo seguro por defecto: jalar catálogo desde host (no pisa ventas/usuarios/caja).
+    if mode != 'push':
+        # safeguard: en equipos configurados como host NO jalar (evitar bucles)
+        if str(s.get('pos_role','')).lower() == 'host':
+            return False, 'Este equipo está marcado como host (no jala catálogo)'
+        return _pull_catalog(s, db, host, token, force=force)
 
     try:
         with tempfile.TemporaryDirectory(prefix='pos_sync_') as tmp:

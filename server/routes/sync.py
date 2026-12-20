@@ -15,6 +15,7 @@ import hmac
 import os
 import sqlite3
 import sys
+import json
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -133,3 +134,46 @@ def upload_db():
 def ping():
     """Probe sin auth para validar conectividad/despertar el host."""
     return jsonify({'ok': True, 'readonly': bool(getattr(current_app, 'config', {}).get('POS_READONLY'))}), 200
+
+
+def _auth_sync_token():
+    expected = SYNC_TOKEN or ''
+    supplied = _bearer_token()
+    return bool(expected and supplied and hmac.compare_digest(supplied, expected))
+
+
+# Tablas de catálogo que la tienda puede jalar desde el host.
+# NO incluye ventas, turnos/caja, devoluciones, movimientos, usuarios, settings, etc.
+_CATALOG_TABLES = [
+    'categories',
+    'products',
+    'promotions',
+    'promotion_products',
+    'promotion_categories',
+]
+
+
+@sync_bp.route('/catalog', methods=['GET'])
+def export_catalog():
+    # Exporta SOLO catalogo (productos/categorias/promociones) para que la tienda lo jale.
+    # Protegido por SYNC_TOKEN. No expone ventas/usuarios/config sensible.
+    if not _auth_sync_token():
+        return jsonify({'error': 'Token de sincronizacion invalido'}), 401
+    db = current_app.config['DB']
+    try:
+        data = {}
+        counts = {}
+        for table in _CATALOG_TABLES:
+            try:
+                rows = db.fetch_all(f'SELECT * FROM {table}')
+                data[table] = [dict(r) for r in rows]
+            except Exception:
+                data[table] = []
+            counts[table] = len(data[table])
+        payload = {'ok': True, 'counts': counts, 'data': data}
+        payload['catalog_version'] = hashlib.sha256(
+            json.dumps(payload['data'], sort_keys=True, default=str).encode()
+        ).hexdigest()
+        return jsonify(payload), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
