@@ -1853,6 +1853,8 @@ function getAuthHeaders() {
 
 // Elevación a administrador (se revoca al salir de Configuración o al cerrar sesión)
 const ADMIN_ENDPOINT_RE = /^\/(settings|updates|maintenance|config|sync)(\/|$)/;
+// Lectura permitida para cajero (ventas la usa para comisión/terminal); backend igual valida permiso.
+const ADMIN_ENDPOINT_ALLOW = { 'GET /settings/terminals': true };
 
 function isAdminTokenValid() {
     const token = localStorage.getItem('pos_admin_token');
@@ -1934,7 +1936,8 @@ async function ensureAdminAccess() {
 
 // API Helpers
 async function apiCall(endpoint, method = 'GET', body = null) {
-    const adminOnly = ADMIN_ENDPOINT_RE.test(endpoint) && currentUser?.role !== 'admin';
+    const isAllowed = !!ADMIN_ENDPOINT_ALLOW[`${method.toUpperCase()} ${endpoint}`];
+    const adminOnly = !isAllowed && ADMIN_ENDPOINT_RE.test(endpoint) && currentUser?.role !== 'admin';
     if (adminOnly && !isAdminTokenValid()) {
         const ok = await ensureAdminAccess();
         if (!ok) throw new Error('Acceso de administrador requerido');
